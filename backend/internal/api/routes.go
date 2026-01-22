@@ -7,11 +7,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService *service.TagService, userService *service.UserService) {
+func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService *service.TagService, userService *service.UserService, dayTaskService *service.DayTaskService) {
 	// 初始化 handlers
 	userHandler := NewUserHandler(userService)
 	taskHandler := NewTaskHandler(taskService)
 	tagHandler := NewTagHandler(tagService)
+dayTaskHandler := NewDayTaskHandler(dayTaskService)
 
 	// 公开路由（无需认证）
 	api := r.Group("/api/v1")
@@ -39,6 +40,13 @@ func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService 
 
 		// 统计路由
 		authenticated.GET("/stats", taskHandler.Stats)
+
+		// 每日任务路由（新增）
+		authenticated.GET("/day_tasks/today", dayTaskHandler.GetToday)
+		authenticated.GET("/day_tasks", dayTaskHandler.GetByDate) // ?date=yyyy-mm-dd
+		authenticated.POST("/day_tasks/:id/start", dayTaskHandler.Start)
+		authenticated.POST("/day_tasks/:id/complete", dayTaskHandler.Complete)
+		authenticated.GET("/day_tasks/stats", dayTaskHandler.Stats)
 	}
 
 	// 健康检查（无需认证）
