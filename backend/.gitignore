@@ -1,0 +1,18 @@
+# 环境配置
+.env
+
+# 编译文件
+tips-jira
+*.exe
+
+# 数据库文件
+*.db
+*.sqlite
+*.sqlite3
+
+# 日志
+*.log
+
+# IDE
+.vscode/
+.idea/

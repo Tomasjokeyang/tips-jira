@@ -1,0 +1,192 @@
+# Tips-Jira - 个人任务管理系统
+
+## 目的
+主要是开发一个记录自己工作学习锻炼任务的网站,方便查看自己督促自己,可可视化看到自己的任务完成情况.
+
+## 核心功能
+- [ ] 任务增删改查(CRUD)
+- [ ] 任务分类管理(工作/学习/锻炼)
+- [ ] 任务状态跟踪(待办/进行中/已完成)
+- [ ] 可视化看板(Kanban Board)
+- [ ] 任务统计图表(完成率、时间分布等)
+- [ ] 任务提醒功能
+- [ ] 历史记录查看
+
+## 技术栈
+
+### 前端
+- **框架**: React 18 + TypeScript
+- **UI 组件库**: Ant Design
+- **状态管理**: React Context / Zustand
+- **图表**: ECharts / Recharts
+- **HTTP 客户端**: Axios
+- **构建工具**: Vite
+
+### 后端
+- **语言**: Go 1.21+
+- **Web 框架**: Gin
+- **ORM**: GORM
+- **数据库**: PostgreSQL / SQLite
+- **认证**: JWT
+- **API 文档**: Swagger
+
+### 开发工具
+- **容器化**: Docker + Docker Compose
+- **版本控制**: Git
+- **代码规范**: ESLint + Prettier (前端), gofmt + golangci-lint (后端)
+
+## 项目结构
+
+```
+tips-jira/
+├── frontend/                 # 前端项目
+│   ├── public/              # 静态资源
+│   ├── src/
+│   │   ├── api/            # API 接口
+│   │   ├── components/     # 通用组件
+│   │   ├── pages/          # 页面组件
+│   │   ├── hooks/          # 自定义 Hooks
+│   │   ├── store/          # 状态管理
+│   │   ├── utils/          # 工具函数
+│   │   ├── types/          # TypeScript 类型定义
+│   │   ├── App.tsx         # 根组件
+│   │   └── main.tsx        # 入口文件
+│   ├── package.json
+│   └── vite.config.ts
+│
+├── backend/                 # 后端项目
+│   ├── cmd/
+│   │   └── server/         # 服务入口
+│   │       └── main.go
+│   ├── internal/
+│   │   ├── api/            # HTTP 处理器
+│   │   ├── model/          # 数据模型
+│   │   ├── service/        # 业务逻辑
+│   │   ├── repository/     # 数据访问层
+│   │   ├── middleware/     # 中间件
+│   │   └── config/         # 配置管理
+│   ├── pkg/                # 公共库
+│   ├── migrations/         # 数据库迁移
+│   ├── go.mod
+│   └── go.sum
+│
+├── docker-compose.yml       # Docker 编排配置
+├── .gitignore
+└── README.md
+
+```
+
+## 数据库设计
+
+### 核心表结构
+
+**tasks 表**
+```sql
+- id: 主键
+- title: 任务标题
+- description: 任务描述
+- category: 类别(work/study/exercise)
+- status: 状态(todo/in_progress/done)
+- priority: 优先级(low/medium/high)
+- due_date: 截止日期
+- created_at: 创建时间
+- updated_at: 更新时间
+- completed_at: 完成时间
+```
+
+**tags 表**
+```sql
+- id: 主键
+- name: 标签名称
+- color: 标签颜色
+```
+
+**task_tags 表** (多对多关系)
+```sql
+- task_id: 任务ID
+- tag_id: 标签ID
+```
+
+## API 设计
+
+### RESTful API 端点
+
+```
+POST   /api/v1/tasks          创建任务
+GET    /api/v1/tasks          获取任务列表
+GET    /api/v1/tasks/:id      获取任务详情
+PUT    /api/v1/tasks/:id      更新任务
+DELETE /api/v1/tasks/:id      删除任务
+GET    /api/v1/stats          获取统计数据
+```
+
+## 快速开始
+
+### 前置要求
+- Node.js >= 18
+- Go >= 1.21
+- PostgreSQL >= 14 (或使用 SQLite)
+- Docker (可选)
+
+### 开发环境搭建
+
+**1. 克隆项目**
+```bash
+git clone <repository-url>
+cd tips-jira
+```
+
+**2. 启动后端**
+```bash
+cd backend
+go mod download
+go run cmd/server/main.go
+```
+
+**3. 启动前端**
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+**4. 使用 Docker (推荐)**
+```bash
+docker-compose up -d
+```
+
+访问 `http://localhost:5173` 查看应用
+
+## 开发路线图
+
+### Phase 1: MVP (最小可行产品)
+- [x] 项目初始化
+- [ ] 数据库设计与搭建
+- [ ] 后端 API 开发(任务 CRUD)
+- [ ] 前端基础页面(任务列表、创建、编辑)
+- [ ] 前后端联调
+
+### Phase 2: 核心功能
+- [ ] 任务分类与标签
+- [ ] 任务状态流转
+- [ ] 看板视图(Kanban)
+- [ ] 基础数据统计
+
+### Phase 3: 优化增强
+- [ ] 数据可视化图表
+- [ ] 任务提醒功能
+- [ ] 搜索与筛选
+- [ ] 用户认证(如需多用户)
+
+### Phase 4: 高级特性
+- [ ] 任务模板
+- [ ] 周期性任务
+- [ ] 导出功能(PDF/Excel)
+- [ ] 移动端适配
+
+## 许可证
+MIT License
+
+## 联系方式
+[添加你的联系方式]
+    
