@@ -34,16 +34,18 @@ func main() {
 	}
 
 	// 自动迁移数据库
-	if err := db.AutoMigrate(&model.User{}, &model.Task{}, &model.Tag{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Task{}, &model.Tag{}, &model.DayTask{}); err != nil {
 		log.Fatalf("Failed to migrate database: %v", err)
 	}
 
 	// 初始化 Repository
+	dayTaskRepo := repository.NewDayTaskRepository(db)
 	userRepo := repository.NewUserRepository(db)
 	taskRepo := repository.NewTaskRepository(db)
 	tagRepo := repository.NewTagRepository(db)
 
 	// 初始化 Service
+	dayTaskService := service.NewDayTaskService(dayTaskRepo, taskRepo)
 	userService := service.NewUserService(userRepo, cfg.JWTSecret)
 	taskService := service.NewTaskService(taskRepo)
 	tagService := service.NewTagService(tagRepo)
@@ -67,7 +69,7 @@ func main() {
 	}))
 
 	// 注册路由
-	api.RegisterRoutes(r, taskService, tagService, userService)
+	api.RegisterRoutes(r, taskService, tagService, userService, dayTaskService)
 
 	// 启动服务器
 	log.Printf("🚀 Server starting on %s", cfg.ServerAddr)

@@ -61,6 +61,9 @@ func migrateCycleTaskFields(db *gorm.DB) error {
 
 	hasIsCycleTask := false
 	hasCycleTimeType := false
+	hasCycleTotal := false
+	hasCycleDone := false
+	hasCycleFailed := false
 
 	for _, col := range columns {
 		if col.Field == "is_cycle_task" {
@@ -68,6 +71,15 @@ func migrateCycleTaskFields(db *gorm.DB) error {
 		}
 		if col.Field == "cycle_time_type" {
 			hasCycleTimeType = true
+		}
+		if col.Field == "cycle_total" {
+			hasCycleTotal = true
+		}
+		if col.Field == "cycle_done" {
+			hasCycleDone = true
+		}
+		if col.Field == "cycle_failed" {
+			hasCycleFailed = true
 		}
 	}
 
@@ -84,6 +96,27 @@ func migrateCycleTaskFields(db *gorm.DB) error {
 			return fmt.Errorf("添加 cycle_time_type 字段失败: %v", err)
 		}
 		fmt.Println("已添加 cycle_time_type 字段")
+	}
+
+	if !hasCycleTotal {
+		if err := db.Exec("ALTER TABLE tasks ADD COLUMN cycle_total INT DEFAULT 0").Error; err != nil {
+			return fmt.Errorf("添加 cycle_total 字段失败: %v", err)
+		}
+		fmt.Println("已添加 cycle_total 字段")
+	}
+
+	if !hasCycleDone {
+		if err := db.Exec("ALTER TABLE tasks ADD COLUMN cycle_done INT DEFAULT 0").Error; err != nil {
+			return fmt.Errorf("添加 cycle_done 字段失败: %v", err)
+		}
+		fmt.Println("已添加 cycle_done 字段")
+	}
+
+	if !hasCycleFailed {
+		if err := db.Exec("ALTER TABLE tasks ADD COLUMN cycle_failed INT DEFAULT 0").Error; err != nil {
+			return fmt.Errorf("添加 cycle_failed 字段失败: %v", err)
+		}
+		fmt.Println("已添加 cycle_failed 字段")
 	}
 
 	// 迁移旧数据：如果 cycle_task 不为 0，则设置 is_cycle_task 为 true

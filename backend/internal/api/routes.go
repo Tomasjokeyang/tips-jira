@@ -12,7 +12,8 @@ func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService 
 	userHandler := NewUserHandler(userService)
 	taskHandler := NewTaskHandler(taskService)
 	tagHandler := NewTagHandler(tagService)
-dayTaskHandler := NewDayTaskHandler(dayTaskService)
+	dayTaskHandler := NewDayTaskHandler(dayTaskService)
+	homeHandler := NewHomeHandler(dayTaskService, taskService)
 
 	// 公开路由（无需认证）
 	api := r.Group("/api/v1")
@@ -23,6 +24,9 @@ dayTaskHandler := NewDayTaskHandler(dayTaskService)
 	authenticated := r.Group("/api/v1")
 	authenticated.Use(middleware.AuthMiddleware(userService))
 	{
+		// 首页路由
+		authenticated.GET("/home", homeHandler.GetHome)
+
 		// 用户路由
 		authenticated.GET("/profile", userHandler.GetProfile)
 
@@ -46,6 +50,7 @@ dayTaskHandler := NewDayTaskHandler(dayTaskService)
 		authenticated.GET("/day_tasks", dayTaskHandler.GetByDate) // ?date=yyyy-mm-dd
 		authenticated.POST("/day_tasks/:id/start", dayTaskHandler.Start)
 		authenticated.POST("/day_tasks/:id/complete", dayTaskHandler.Complete)
+		authenticated.POST("/day_tasks/:id/abandon", dayTaskHandler.Abandon)
 		authenticated.GET("/day_tasks/stats", dayTaskHandler.Stats)
 	}
 

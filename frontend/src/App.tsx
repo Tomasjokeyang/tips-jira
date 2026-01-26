@@ -3,6 +3,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import Layout from './components/Layout'
 import ProtectedRoute from './components/ProtectedRoute'
 import Login from './pages/Login'
+import Home from './pages/Home'
 import TaskList from './pages/TaskList'
 import TaskBoard from './pages/TaskBoard'
 import Statistics from './pages/Statistics'
@@ -24,7 +25,7 @@ function App() {
             <Layout />
           </ProtectedRoute>
         }>
-          <Route index element={<Navigate to="/tasks" replace />} />
+          <Route index element={<Home />} />
           <Route path="tasks" element={<TaskList />} />
           <Route path="board" element={<TaskBoard />} />
           <Route path="statistics" element={<Statistics />} />

@@ -11,6 +11,9 @@ export interface Task {
   priority: TaskPriority
   is_cycle_task?: boolean
   cycle_time_type?: string
+  cycle_total?: number
+  cycle_done?: number
+  cycle_failed?: number
   due_date?: string
   started_at?: string
   finished_at?: string

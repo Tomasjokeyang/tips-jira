@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"time"
 	"tips-jira/internal/model"
 
 	"gorm.io/gorm"
@@ -61,4 +62,44 @@ func (r *TaskRepository) GetStats(userID uint) (map[string]interface{}, error) {
 		"pending":   total - completed,
 	}
 	return stats, nil
+}
+
+func (r *TaskRepository) GetActiveCycleTasks(userID uint) ([]model.Task, error) {
+	var tasks []model.Task
+	query := r.db.Preload("Tags").Where("user_id = ? and is_cycle_task = 1 AND status != ?", userID, model.StatusDone)
+
+	err := query.Order("created_at DESC").Find(&tasks).Error
+	return tasks, err
+}
+
+func (r *TaskRepository) GetActiveRegularTasks(userID uint, date time.Time) ([]model.Task, error) {
+	var tasks []model.Task
+	query := r.db.Preload("Tags").Where("user_id = ? AND is_cycle_task = ? AND status != ? AND (due_date IS NULL OR due_date >= ?)",
+		userID,
+		false,
+		model.StatusDone,
+		date)
+
+	err := query.Order("created_at DESC").Find(&tasks).Error
+	return tasks, err
+}
+
+// UpdateTaskStatus 更新任务状态
+func (r *TaskRepository) UpdateTaskStatus(id uint, status model.TaskStatus) error {
+	return r.db.Model(&model.Task{}).Where("id = ?", id).Update("status", status).Error
+}
+
+// CompleteTask 完成任务
+func (r *TaskRepository) CompleteTask(id uint) error {
+	now := time.Now()
+	return r.db.Model(&model.Task{}).Where("id = ?", id).Updates(map[string]interface{}{
+		"status":       model.StatusDone,
+		"completed_at": &now,
+		"finished_at":  &now,
+	}).Error
+}
+
+// GetDB 获取数据库连接
+func (r *TaskRepository) GetDB() *gorm.DB {
+	return r.db
 }

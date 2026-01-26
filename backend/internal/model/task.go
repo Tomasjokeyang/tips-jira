@@ -18,6 +18,7 @@ const (
 	StatusTodo       TaskStatus = "todo"
 	StatusInProgress TaskStatus = "in_progress"
 	StatusDone       TaskStatus = "done"
+	StatusAbandoned  TaskStatus = "abandoned"
 
 	PriorityLow    TaskPriority = "low"
 	PriorityMedium TaskPriority = "medium"
@@ -33,6 +34,9 @@ type Task struct {
 	Priority      TaskPriority   `gorm:"type:varchar(20);default:medium" json:"priority"`
 	IsCycleTask   bool           `gorm:"default:false" json:"is_cycle_task"`
 	CycleTimeType string         `gorm:"type:varchar(20)" json:"cycle_time_type"`
+	CycleTotal    int            `gorm:"default:0" json:"cycle_total"`      // 周期任务总次数，0表示无限次
+	CycleDone     int            `gorm:"default:0" json:"cycle_done"`       // 已完成的次数
+	CycleFailed   int            `gorm:"default:0" json:"cycle_failed"`     // 失败的次数（超过周期未完成）
 	DueDate       *time.Time     `json:"due_date,omitempty"`
 	StartedAt     *time.Time     `json:"started_at,omitempty"`
 	FinishedAt    *time.Time     `json:"finished_at,omitempty"`

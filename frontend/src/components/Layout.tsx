@@ -11,6 +11,7 @@ const Layout = () => {
   const { user, logout } = useUserStore()
 
   const menuItems = [
+    { key: '/', label: '首页' },
     { key: '/tasks', label: '任务列表' },
     { key: '/board', label: '看板视图' },
     { key: '/statistics', label: '数据统计' },

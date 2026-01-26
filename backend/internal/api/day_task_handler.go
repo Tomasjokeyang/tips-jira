@@ -113,6 +113,26 @@ func (h *DayTaskHandler) Complete(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+// POST /api/v1/day_tasks/:id/abandon
+func (h *DayTaskHandler) Abandon(c *gin.Context) {
+	userID := getUserIDFromContext(c)
+	if userID == 0 {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorized"})
+		return
+	}
+	idStr := c.Param("id")
+	id, _ := strconv.ParseUint(idStr, 10, 64)
+	if id == 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id"})
+		return
+	}
+	if err := h.service.AbandonDayTask(userID, uint(id)); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
 // GET /api/v1/day_tasks/stats?date=2006-01-02
 func (h *DayTaskHandler) Stats(c *gin.Context) {
 	userID := getUserIDFromContext(c)

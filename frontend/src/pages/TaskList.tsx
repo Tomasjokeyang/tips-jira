@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Table, Tag, Space, message, Modal, Form, Input, Select, Radio, Descriptions } from 'antd'
+import { Button, Table, Tag, Space, message, Modal, Form, Input, Select, Radio, Descriptions, Progress } from 'antd'
 import { useTaskStore } from '../store/taskStore'
 import { Task } from '../types/task'
 
@@ -18,6 +18,21 @@ const TaskList = () => {
   const handleAdd = async () => {
     try {
       const values = await form.validateFields()
+
+      // 周期任务必须有截止日期，且截止日期必须在创建时间之后
+      if (isCycleTask) {
+        if (!values.due_date) {
+          message.error('周期任务必须设置截止日期')
+          return
+        }
+        const dueDate = new Date(values.due_date)
+        const now = new Date()
+        if (dueDate <= now) {
+          message.error('截止日期必须在当前时间之后')
+          return
+        }
+      }
+
       // 添加默认状态，处理日期格式
       const taskData = {
         ...values,
@@ -45,15 +60,6 @@ const TaskList = () => {
     }
   }
 
-  const handleStart = async (id: number) => {
-    try {
-      await updateTask(id, { status: 'in_progress' })
-      message.success('已开始执行')
-    } catch (error) {
-      message.error('开始执行失败')
-    }
-  }
-
   const handleComplete = async (id: number) => {
     try {
       await updateTask(id, { status: 'done' })
@@ -69,20 +75,20 @@ const TaskList = () => {
   }
 
   const columns = [
-    { 
-      title: '标题', 
-      dataIndex: 'title', 
+    {
+      title: '标题',
+      dataIndex: 'title',
       key: 'title',
       render: (title: string, record: Task) => (
-        <span>
+        <div>
           {title}
           {record.is_cycle_task && (
             <Tag color="purple" style={{ marginLeft: 8 }}>
-              {record.cycle_time_type === 'daily' ? '每日' : 
+              {record.cycle_time_type === 'daily' ? '每日' :
                record.cycle_time_type === 'weekly' ? '每周' : '每月'}
             </Tag>
           )}
-        </span>
+        </div>
       )
     },
     { title: '类别', dataIndex: 'category', key: 'category',
@@ -121,6 +127,34 @@ const TaskList = () => {
     { title: '备注', dataIndex: 'description', key: 'description',
       render: (desc: string) => desc ? (desc.length > 20 ? desc.substring(0, 20) + '...' : desc) : '-'
     },
+    {
+      title: '进度',
+      key: 'progress',
+      width: 200,
+      render: (_: any, record: Task) => {
+        const isDone = record.status === 'done'
+        const doneCount = record.is_cycle_task ? record.cycle_done || 0 : (isDone ? 1 : 0)
+        const failedCount = record.cycle_failed || 0
+        const totalCount = record.is_cycle_task ? (record.cycle_total || 0) : 1
+
+        return (
+          <div>
+            <Progress
+              percent={totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0}
+              size="small"
+              format={(percent) => `${doneCount}/${totalCount || '∞'}`}
+              status={isDone ? 'success' : 'active'}
+            />
+            {record.is_cycle_task && failedCount > 0 && (
+              <div style={{ fontSize: '12px', marginTop: '4px' }}>
+                <span style={{ color: '#52c41a' }}>成功: {doneCount}</span>
+                <span style={{ color: '#ff4d4f', marginLeft: '8px' }}>失败: {failedCount}</span>
+              </div>
+            )}
+          </div>
+        )
+      }
+    },
     { title: '优先级', dataIndex: 'priority', key: 'priority',
       render: (priority: string) => {
         const colorMap: Record<string, string> = {
@@ -139,12 +173,6 @@ const TaskList = () => {
     { title: '操作', key: 'action',
       render: (_: any, record: Task) => (
         <Space>
-          {record.status === 'todo' && (
-            <Button type="primary" onClick={() => handleStart(record.id!)}>开始执行</Button>
-          )}
-          {record.status === 'in_progress' && (
-            <Button type="primary" onClick={() => handleComplete(record.id!)}>完成</Button>
-          )}
           <Button type="default" onClick={() => handleViewDetail(record)}>详情</Button>
           <Button danger onClick={() => handleDelete(record.id!)}>删除</Button>
         </Space>
@@ -200,7 +228,11 @@ const TaskList = () => {
               </Select>
             </Form.Item>
           )}
-          <Form.Item name="due_date" label="截止日期">
+          <Form.Item
+            name="due_date"
+            label="截止日期"
+            rules={[{ required: isCycleTask, message: '周期任务必须设置截止日期' }]}
+          >
             <Input type="date" />
           </Form.Item>
           <Form.Item name="priority" label="优先级" initialValue="medium">
@@ -261,9 +293,27 @@ const TaskList = () => {
             {selectedTask.is_cycle_task && (
               <Descriptions.Item label="周期任务">
                 <Tag color="purple">
-                  {selectedTask.cycle_time_type === 'daily' ? '每日' : 
+                  {selectedTask.cycle_time_type === 'daily' ? '每日' :
                    selectedTask.cycle_time_type === 'weekly' ? '每周' : '每月'}
                 </Tag>
+              </Descriptions.Item>
+            )}
+            {selectedTask.is_cycle_task && (
+              <Descriptions.Item label="进度">
+                <div>
+                  <Progress
+                    percent={(selectedTask.cycle_total || 0) > 0 ? Math.round(((selectedTask.cycle_done || 0) / (selectedTask.cycle_total || 0)) * 100) : 0}
+                    format={(percent) => `${selectedTask.cycle_done || 0}/${selectedTask.cycle_total || '∞'}`}
+                    size="small"
+                    status={selectedTask.status === 'done' ? 'success' : 'active'}
+                  />
+                  {(selectedTask.cycle_failed || 0) > 0 && (
+                    <div style={{ fontSize: '14px', marginTop: '8px' }}>
+                      <span style={{ color: '#52c41a', fontWeight: 'bold' }}>成功: {selectedTask.cycle_done || 0}</span>
+                      <span style={{ color: '#ff4d4f', fontWeight: 'bold', marginLeft: '16px' }}>失败: {selectedTask.cycle_failed || 0}</span>
+                    </div>
+                  )}
+                </div>
               </Descriptions.Item>
             )}
             <Descriptions.Item label="截止日期">

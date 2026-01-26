@@ -15,7 +15,7 @@ const Login = () => {
     try {
       await login(values)
       message.success('登录成功')
-      navigate('/tasks')
+      navigate('/')
     } catch (error: any) {
       message.error(error.response?.data?.error || '登录失败')
     } finally {

@@ -79,7 +79,9 @@ func (s *DayTaskService) GenerateDayTasks(userID uint, date time.Time) error {
 
 	// 处理周期任务
 	for _, task := range cycleTasks {
-		if s.shouldGenerateTask(&task, date) {
+		shouldGenerate := s.shouldGenerateTask(&task, date)
+
+		if shouldGenerate {
 			// 检查是否已经存在
 			exists, err := s.dayTaskRepo.CheckIfExists(date, task.ID, userID)
 			if err != nil {
@@ -131,26 +133,87 @@ func (s *DayTaskService) shouldGenerateTask(task *model.Task, date time.Time) bo
 		return false
 	}
 
+	// 如果任务已经开始，使用开始时间；否则使用创建时间
+	refTime := task.StartedAt
+	if refTime == nil {
+		refTime = &task.CreatedAt
+	}
+
+	// 只能生成从开始时间之后（含当天）的任务
+	if date.Before(time.Date(refTime.Year(), refTime.Month(), refTime.Day(), 0, 0, 0, 0, refTime.Location())) {
+		return false
+	}
+
+	// 检查当前周期是否已经放弃过（只针对周期任务）
+	if task.IsCycleTask {
+		abandoned := s.checkIfAbandonedInCycle(task, date)
+		if abandoned {
+			return false
+		}
+	}
+
 	switch task.CycleTimeType {
 	case "daily":
 		return true
 	case "weekly":
-		// 假设周任务从创建时间的星期几开始
-		if task.StartedAt != nil {
-			return date.Weekday() == task.StartedAt.Weekday()
-		}
-		// 如果没有开始时间，默认每周一生成
-		return date.Weekday() == time.Monday
+		// 每周任务：只在本周的周一生成一条每日任务
+		dateWeekStart := getWeekStart(&date)
+		return date.Equal(dateWeekStart)
 	case "monthly":
-		// 假设月任务在每月的同一天生成
-		if task.StartedAt != nil {
-			return date.Day() == task.StartedAt.Day()
-		}
-		// 如果没有开始时间，默认每月1号生成
+		// 每月任务：只在本月的1号生成
 		return date.Day() == 1
+	case "yearly":
+		// 每年任务：只在本年的1月1号生成
+		return date.Month() == 1 && date.Day() == 1
 	default:
 		return false
 	}
+}
+
+// checkIfAbandonedInCycle 检查指定周期是否已放弃
+func (s *DayTaskService) checkIfAbandonedInCycle(task *model.Task, date time.Time) bool {
+	var count int64
+
+	switch task.CycleTimeType {
+	case "daily":
+		// 日任务：检查同一天是否有已放弃的任务
+		s.dayTaskRepo.GetDB().Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND date = ? AND status = ?", task.ID, date.Format("2006-01-02"), model.StatusAbandoned).
+			Count(&count)
+		return count > 0
+	case "weekly":
+		// 周任务：检查同一周是否有已放弃的任务
+		weekStart := getWeekStart(&date)
+		weekEnd := weekStart.AddDate(0, 0, 6)
+		s.dayTaskRepo.GetDB().Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND date BETWEEN ? AND ? AND status = ?",
+				task.ID, weekStart.Format("2006-01-02"), weekEnd.Format("2006-01-02"), model.StatusAbandoned).
+			Count(&count)
+		return count > 0
+	case "monthly":
+		// 月任务：检查同一月是否有已放弃的任务
+		s.dayTaskRepo.GetDB().Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND YEAR(date) = ? AND MONTH(date) = ? AND status = ?",
+				task.ID, date.Year(), int(date.Month()), model.StatusAbandoned).
+			Count(&count)
+		return count > 0
+	case "yearly":
+		// 年任务：检查同一年是否有已放弃的任务
+		s.dayTaskRepo.GetDB().Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND YEAR(date) = ? AND status = ?",
+				task.ID, date.Year(), model.StatusAbandoned).
+			Count(&count)
+		return count > 0
+	default:
+		return false
+	}
+}
+
+// getWeekStart 获取参考日期所在周的周一
+func getWeekStart(refTime *time.Time) time.Time {
+	weekday := refTime.Weekday()
+	daysFromMonday := int(weekday - time.Monday)
+	return time.Date(refTime.Year(), refTime.Month(), refTime.Day()-daysFromMonday, 0, 0, 0, 0, refTime.Location())
 }
 
 // CompleteDayTask 完成每日任务
@@ -182,8 +245,8 @@ func (s *DayTaskService) CompleteDayTask(userID uint, dayTaskID uint) error {
 		return s.checkAndCompleteCycleTask(userID, parentTask)
 	}
 
-	// 如果是普通任务，直接完成父任务
-	return s.taskRepo.UpdateTaskStatus(parentTask.ID, model.StatusDone)
+	// 如果是普通任务（非周期任务），直接完成父任务
+	return s.taskRepo.CompleteTask(parentTask.ID)
 }
 
 // StartDayTask 开始每日任务
@@ -213,7 +276,32 @@ func (s *DayTaskService) StartDayTask(userID uint, dayTaskID uint) error {
 
 	// 如果父任务还未开始，开始父任务
 	if parentTask.Status == model.StatusTodo {
-		return s.taskRepo.UpdateTaskStatus(parentTask.ID, model.StatusInProgress)
+		now := time.Now()
+		parentTask.Status = model.StatusInProgress
+		parentTask.StartedAt = &now
+		return s.taskRepo.Update(parentTask)
+	}
+
+	return nil
+}
+
+// AbandonDayTask 放弃每日任务
+func (s *DayTaskService) AbandonDayTask(userID uint, dayTaskID uint) error {
+	// 获取每日任务
+	dayTask, err := s.dayTaskRepo.FindByID(dayTaskID)
+	if err != nil {
+		return err
+	}
+
+	// 检查权限
+	if dayTask.UserID != userID {
+		return gorm.ErrRecordNotFound
+	}
+
+	// 更新每日任务状态为放弃
+	dayTask.Status = model.StatusAbandoned
+	if err := s.dayTaskRepo.Update(dayTask); err != nil {
+		return err
 	}
 
 	return nil
@@ -221,15 +309,14 @@ func (s *DayTaskService) StartDayTask(userID uint, dayTaskID uint) error {
 
 // checkAndCompleteCycleTask 检查并完成周期任务
 func (s *DayTaskService) checkAndCompleteCycleTask(userID uint, parentTask *model.Task) error {
-	// 获取该周期任务的所有未完成的每日任务
-	uncompletedCount, err := s.dayTaskRepo.GetUncompletedCount(parentTask.ID, userID)
-	if err != nil {
+	// 增加周期任务完成次数
+	parentTask.CycleDone++
+	if err := s.taskRepo.Update(parentTask); err != nil {
 		return err
 	}
 
-	// 如果没有未完成的任务，完成周期任务
-	if uncompletedCount == 0 {
-		// 使用原有的完成逻辑（会自动创建下一个周期任务）
+	// 如果设置了总次数且已完成次数达到，则完成周期任务
+	if parentTask.CycleTotal > 0 && parentTask.CycleDone >= parentTask.CycleTotal {
 		return s.taskRepo.CompleteTask(parentTask.ID)
 	}
 
@@ -239,15 +326,15 @@ func (s *DayTaskService) checkAndCompleteCycleTask(userID uint, parentTask *mode
 // GetTodayStats 获取今日统计
 func (s *DayTaskService) GetTodayStats(userID uint) (map[string]interface{}, error) {
 	stats := make(map[string]interface{})
-	
+
 	today := time.Now()
-	dayTaskStats, err := s.dayTaskRepo.GetTaskStats(userID, today)
+	dayTaskStats, err := s.dayTaskRepo.GetTodayTaskStats(userID, today)
 	if err != nil {
 		return nil, err
 	}
 
 	total := dayTaskStats["todo"] + dayTaskStats["in_progress"] + dayTaskStats["done"]
-	
+
 	stats["total"] = total
 	stats["completed"] = dayTaskStats["done"]
 	stats["pending"] = dayTaskStats["todo"] + dayTaskStats["in_progress"]
