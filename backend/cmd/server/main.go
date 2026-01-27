@@ -49,6 +49,7 @@ func main() {
 	userService := service.NewUserService(userRepo, cfg.JWTSecret)
 	taskService := service.NewTaskService(taskRepo)
 	tagService := service.NewTagService(tagRepo)
+	statisticsService := service.NewStatisticsService(taskRepo, dayTaskRepo)
 
 	// 初始化 Gin
 	r := gin.Default()
@@ -69,7 +70,7 @@ func main() {
 	}))
 
 	// 注册路由
-	api.RegisterRoutes(r, taskService, tagService, userService, dayTaskService)
+	api.RegisterRoutes(r, taskService, tagService, userService, dayTaskService, statisticsService)
 
 	// 启动服务器
 	log.Printf("🚀 Server starting on %s", cfg.ServerAddr)

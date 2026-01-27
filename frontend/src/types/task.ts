@@ -1,5 +1,5 @@
 export type TaskCategory = 'work' | 'study' | 'exercise'
-export type TaskStatus = 'todo' | 'in_progress' | 'done'
+export type TaskStatus = 'todo' | 'in_progress' | 'done' | 'abandoned' | 'cancelled'
 export type TaskPriority = 'low' | 'medium' | 'high'
 
 export interface Task {
@@ -14,6 +14,7 @@ export interface Task {
   cycle_total?: number
   cycle_done?: number
   cycle_failed?: number
+  has_started?: boolean
   due_date?: string
   started_at?: string
   finished_at?: string

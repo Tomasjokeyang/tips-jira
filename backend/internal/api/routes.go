@@ -7,13 +7,14 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService *service.TagService, userService *service.UserService, dayTaskService *service.DayTaskService) {
+func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService *service.TagService, userService *service.UserService, dayTaskService *service.DayTaskService, statisticsService *service.StatisticsService) {
 	// 初始化 handlers
 	userHandler := NewUserHandler(userService)
 	taskHandler := NewTaskHandler(taskService)
 	tagHandler := NewTagHandler(tagService)
 	dayTaskHandler := NewDayTaskHandler(dayTaskService)
 	homeHandler := NewHomeHandler(dayTaskService, taskService)
+	statisticsHandler := NewStatisticsHandler(statisticsService)
 
 	// 公开路由（无需认证）
 	api := r.Group("/api/v1")
@@ -36,6 +37,8 @@ func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService 
 		authenticated.GET("/tasks/:id", taskHandler.Get)
 		authenticated.PUT("/tasks/:id", taskHandler.Update)
 		authenticated.DELETE("/tasks/:id", taskHandler.Delete)
+		authenticated.PATCH("/tasks/:id/status", taskHandler.UpdateStatus)
+		authenticated.POST("/tasks/update-expired", taskHandler.UpdateExpiredTasks)
 
 		// 标签路由
 		authenticated.POST("/tags", tagHandler.Create)
@@ -52,6 +55,13 @@ func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService 
 		authenticated.POST("/day_tasks/:id/complete", dayTaskHandler.Complete)
 		authenticated.POST("/day_tasks/:id/abandon", dayTaskHandler.Abandon)
 		authenticated.GET("/day_tasks/stats", dayTaskHandler.Stats)
+
+		// 统计路由
+		authenticated.GET("/statistics/daily", statisticsHandler.GetDailyStats)
+		authenticated.GET("/statistics/monthly", statisticsHandler.GetMonthlyStats)
+		authenticated.GET("/statistics/overview", statisticsHandler.GetOverviewStats)
+		authenticated.GET("/statistics/category", statisticsHandler.GetCategoryStats)
+		authenticated.GET("/statistics/priority", statisticsHandler.GetPriorityStats)
 	}
 
 	// 健康检查（无需认证）

@@ -64,6 +64,7 @@ func migrateCycleTaskFields(db *gorm.DB) error {
 	hasCycleTotal := false
 	hasCycleDone := false
 	hasCycleFailed := false
+	hasHasStarted := false
 
 	for _, col := range columns {
 		if col.Field == "is_cycle_task" {
@@ -80,6 +81,9 @@ func migrateCycleTaskFields(db *gorm.DB) error {
 		}
 		if col.Field == "cycle_failed" {
 			hasCycleFailed = true
+		}
+		if col.Field == "has_started" {
+			hasHasStarted = true
 		}
 	}
 
@@ -117,6 +121,19 @@ func migrateCycleTaskFields(db *gorm.DB) error {
 			return fmt.Errorf("添加 cycle_failed 字段失败: %v", err)
 		}
 		fmt.Println("已添加 cycle_failed 字段")
+	}
+
+	if !hasHasStarted {
+		if err := db.Exec("ALTER TABLE tasks ADD COLUMN has_started BOOLEAN DEFAULT FALSE").Error; err != nil {
+			return fmt.Errorf("添加 has_started 字段失败: %v", err)
+		}
+		fmt.Println("已添加 has_started 字段")
+
+		// 迁移旧数据：如果任务有 started_at 字段，说明曾经开始过
+		if err := db.Exec("UPDATE tasks SET has_started = TRUE WHERE started_at IS NOT NULL").Error; err != nil {
+			return fmt.Errorf("迁移旧数据失败: %v", err)
+		}
+		fmt.Println("已迁移旧的 started_at 数据到 has_started")
 	}
 
 	// 迁移旧数据：如果 cycle_task 不为 0，则设置 is_cycle_task 为 true

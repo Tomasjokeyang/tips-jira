@@ -17,6 +17,12 @@ export const taskApi = {
   deleteTask: (id: number) => {
     return apiClient.delete(`/tasks/${id}`)
   },
+  updateTaskStatus: (id: number, status: string) => {
+    return apiClient.patch(`/tasks/${id}/status`, { status })
+  },
+  updateExpiredTasks: () => {
+    return apiClient.post('/tasks/update-expired')
+  },
   getStats: () => {
     return apiClient.get<TaskStats>('/stats')
   },

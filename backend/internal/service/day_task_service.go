@@ -60,7 +60,104 @@ func (s *DayTaskService) GetDayTasksByDate(userID uint, dateStr string) ([]model
 
 // GenerateTodayTasks 生成今日的每日任务
 func (s *DayTaskService) GenerateTodayTasks(userID uint) error {
-	return s.GenerateDayTasks(userID, time.Now())
+	today := time.Now()
+
+	// 获取该用户的所有活跃周期任务
+	cycleTasks, err := s.taskRepo.GetActiveCycleTasks(userID)
+	if err != nil {
+		return err
+	}
+
+	// 为周期任务生成：从创建时间到今天，确保当前周期有任务
+	for _, task := range cycleTasks {
+		refTime := task.StartedAt
+		if refTime == nil {
+			refTime = &task.CreatedAt
+		}
+
+		// 从创建时间到今天遍历，生成缺失的周期任务
+		currentDate := time.Date(refTime.Year(), refTime.Month(), refTime.Day(), 0, 0, 0, 0, refTime.Location())
+		for currentDate.Before(today) || currentDate.Equal(today) {
+			shouldGenerate := s.shouldGenerateTask(&task, currentDate)
+
+			if shouldGenerate {
+				// 检查是否已经存在
+				exists, err := s.dayTaskRepo.CheckIfExists(currentDate, task.ID, userID)
+				if err == nil && !exists {
+					dayTask := &model.DayTask{
+						Date:         currentDate,
+						ParentTaskID: task.ID,
+						Status:       model.StatusTodo,
+						UserID:       userID,
+					}
+					s.dayTaskRepo.Create(dayTask)
+				}
+			}
+
+			// 前进到下一个周期
+			switch task.CycleTimeType {
+			case "daily":
+				currentDate = currentDate.AddDate(0, 0, 1)
+			case "weekly":
+				currentDate = getWeekStart(&currentDate).AddDate(0, 0, 7)
+			case "monthly":
+				currentDate = currentDate.AddDate(0, 1, 0)
+			case "yearly":
+				currentDate = currentDate.AddDate(1, 0, 0)
+			default:
+				break
+			}
+		}
+	}
+
+	// 生成非周期任务
+	return s.GenerateDayTasksForRegular(userID, today)
+}
+
+// GenerateDayTasksForRegular 为非周期任务生成每日任务
+func (s *DayTaskService) GenerateDayTasksForRegular(userID uint, date time.Time) error {
+	// 获取该用户的非周期任务（未完成且在截止日期内的）
+	regularTasks, err := s.taskRepo.GetActiveRegularTasks(userID, date)
+	if err != nil {
+		return err
+	}
+
+	// 处理非周期任务
+	for _, task := range regularTasks {
+		// 检查任务是否已过期
+		isExpired := task.DueDate != nil && date.After(*task.DueDate)
+
+		// 如果已过期且已经存在 day_task，则不再生成新的
+		if isExpired {
+			// 检查是否已经存在（任何日期的 day_task）
+			var count int64
+			s.dayTaskRepo.GetDB().Model(&model.DayTask{}).
+				Where("parent_task_id = ? AND user_id = ?", task.ID, userID).
+				Count(&count)
+			if count > 0 {
+				continue // 已过期且已存在 day_task，跳过
+			}
+		}
+
+		// 检查是否已经存在今天的 day_task
+		exists, err := s.dayTaskRepo.CheckIfExists(date, task.ID, userID)
+		if err != nil {
+			continue
+		}
+		if !exists {
+			dayTask := &model.DayTask{
+				Date:         date,
+				ParentTaskID: task.ID,
+				Status:       task.Status,
+				UserID:       userID,
+			}
+			if err := s.dayTaskRepo.Create(dayTask); err != nil {
+				continue
+			}
+		}
+	}
+
+	return nil
 }
 
 // GenerateDayTasks 为指定日期生成每日任务
@@ -104,7 +201,22 @@ func (s *DayTaskService) GenerateDayTasks(userID uint, date time.Time) error {
 
 	// 处理非周期任务
 	for _, task := range regularTasks {
-		// 检查是否已经存在
+		// 检查任务是否已过期
+		isExpired := task.DueDate != nil && date.After(*task.DueDate)
+
+		// 如果已过期且已经存在 day_task，则不再生成新的
+		if isExpired {
+			// 检查是否已经存在（任何日期的 day_task）
+			var count int64
+			s.dayTaskRepo.GetDB().Model(&model.DayTask{}).
+				Where("parent_task_id = ? AND user_id = ?", task.ID, userID).
+				Count(&count)
+			if count > 0 {
+				continue // 已过期且已存在 day_task，跳过
+			}
+		}
+
+		// 检查是否已经存在今天的 day_task
 		exists, err := s.dayTaskRepo.CheckIfExists(date, task.ID, userID)
 		if err != nil {
 			continue

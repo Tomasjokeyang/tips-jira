@@ -19,6 +19,7 @@ const (
 	StatusInProgress TaskStatus = "in_progress"
 	StatusDone       TaskStatus = "done"
 	StatusAbandoned  TaskStatus = "abandoned"
+	StatusCancelled  TaskStatus = "cancelled"
 
 	PriorityLow    TaskPriority = "low"
 	PriorityMedium TaskPriority = "medium"
@@ -37,6 +38,7 @@ type Task struct {
 	CycleTotal    int            `gorm:"default:0" json:"cycle_total"`      // 周期任务总次数，0表示无限次
 	CycleDone     int            `gorm:"default:0" json:"cycle_done"`       // 已完成的次数
 	CycleFailed   int            `gorm:"default:0" json:"cycle_failed"`     // 失败的次数（超过周期未完成）
+	HasStarted    bool           `gorm:"default:false" json:"has_started"`  // 是否曾经开始过(用于区分未开始和未完成)
 	DueDate       *time.Time     `json:"due_date,omitempty"`
 	StartedAt     *time.Time     `json:"started_at,omitempty"`
 	FinishedAt    *time.Time     `json:"finished_at,omitempty"`

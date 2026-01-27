@@ -97,15 +97,23 @@ func (s *TaskService) GetTasks(category, status string, userID uint) ([]model.Ta
 func (s *TaskService) UpdateTask(task *model.Task) error {
 	now := time.Now()
 	var wasInProgress bool
+	var wasTodo bool
 
-	// 检查之前的状态是否为进行中
+	// 检查之前的状态是否为进行中或待办
 	if existingTask, err := s.repo.FindByID(task.ID); err == nil {
 		wasInProgress = existingTask.Status == model.StatusInProgress
+		wasTodo = existingTask.Status == model.StatusTodo
 	}
 
-	// 任务开始执行
+	// 任务开始执行: 从 todo 变为 in_progress 时,设置 has_started = true
+	if task.Status == model.StatusInProgress && wasTodo {
+		task.StartedAt = &now
+		task.HasStarted = true
+	}
+	// 任务开始执行: 如果之前就是 in_progress,但没有 StartedAt,设置它
 	if task.Status == model.StatusInProgress && task.StartedAt == nil {
 		task.StartedAt = &now
+		task.HasStarted = true
 	}
 	// 任务完成
 	if task.Status == model.StatusDone {
@@ -133,6 +141,73 @@ func (s *TaskService) DeleteTask(id uint) error {
 
 func (s *TaskService) GetStats(userID uint) (map[string]interface{}, error) {
 	return s.repo.GetStats(userID)
+}
+
+func (s *TaskService) UpdateTaskStatus(id uint, status model.TaskStatus) error {
+	return s.repo.UpdateTaskStatus(id, status)
+}
+
+func (s *TaskService) UpdateExpiredTasks(userID uint) (int, error) {
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+
+	// 获取用户的所有未完成任务
+	tasks, err := s.repo.FindAll("", "", userID)
+	if err != nil {
+		return 0, err
+	}
+
+	dayTaskRepo := repository.NewDayTaskRepository(s.repo.GetDB())
+	count := 0
+
+	for _, task := range tasks {
+		// 跳过已完成、已放弃、已作废的任务
+		if task.Status == model.StatusDone || task.Status == model.StatusAbandoned || task.Status == model.StatusCancelled {
+			continue
+		}
+
+		// 只处理有截止日期的任务
+		if task.DueDate == nil {
+			continue
+		}
+
+		// 判断是否过期: 截止日期的下一天已经过了今天
+		dueDateNextDay := task.DueDate.AddDate(0, 0, 1)
+		if dueDateNextDay.Before(today) || dueDateNextDay.Equal(today) {
+			// 根据当前状态更新父任务
+			if task.Status == model.StatusInProgress {
+				// 进行中 -> 未完成
+				if err := s.repo.UpdateTaskStatus(task.ID, model.StatusTodo); err == nil {
+					count++
+				}
+			} else if task.Status == model.StatusTodo {
+				// 未开始 -> 保持 todo 状态，但记录已处理
+				count++
+			}
+
+			// 更新所有相关的子任务(day_task)状态
+			// 查找该父任务的所有子任务
+			var dayTasks []model.DayTask
+			dayTaskRepo.GetDB().Where("parent_task_id = ?", task.ID).Find(&dayTasks)
+
+			for _, dayTask := range dayTasks {
+				// 跳过已完成、已放弃、已作废的子任务
+				if dayTask.Status == model.StatusDone || dayTask.Status == model.StatusAbandoned {
+					continue
+				}
+
+				// 判断子任务日期是否过期
+				dayTaskDateNextDay := dayTask.Date.AddDate(0, 0, 1)
+				if dayTaskDateNextDay.Before(today) || dayTaskDateNextDay.Equal(today) {
+					// 更新子任务状态
+					dayTask.Status = model.StatusTodo
+					dayTaskRepo.Update(&dayTask)
+				}
+			}
+		}
+	}
+
+	return count, nil
 }
 
 // createNextCycleTask 创建下一个周期的任务

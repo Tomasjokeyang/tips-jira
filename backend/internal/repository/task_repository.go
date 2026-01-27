@@ -12,7 +12,21 @@ type TaskRepository struct {
 }
 
 func NewTaskRepository(db *gorm.DB) *TaskRepository {
-	return &TaskRepository{db: db}
+	repo := &TaskRepository{db: db}
+	repo.ensureHasStartedColumn()
+	return repo
+}
+
+func (r *TaskRepository) ensureHasStartedColumn() {
+	// 检查 has_started 字段是否存在,不存在则添加
+	var columnExists bool
+	r.db.Raw("SELECT COUNT(*) > 0 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'tasks' AND COLUMN_NAME = 'has_started'").Scan(&columnExists)
+
+	if !columnExists {
+		r.db.Exec("ALTER TABLE tasks ADD COLUMN has_started BOOLEAN DEFAULT FALSE")
+		// 迁移旧数据:如果任务有 started_at 字段,说明曾经开始过
+		r.db.Exec("UPDATE tasks SET has_started = TRUE WHERE started_at IS NOT NULL")
+	}
 }
 
 func (r *TaskRepository) Create(task *model.Task) error {
@@ -66,7 +80,8 @@ func (r *TaskRepository) GetStats(userID uint) (map[string]interface{}, error) {
 
 func (r *TaskRepository) GetActiveCycleTasks(userID uint) ([]model.Task, error) {
 	var tasks []model.Task
-	query := r.db.Preload("Tags").Where("user_id = ? and is_cycle_task = 1 AND status != ?", userID, model.StatusDone)
+	query := r.db.Preload("Tags").Where("user_id = ? and is_cycle_task = 1 AND status != ? AND status != ?",
+		userID, model.StatusDone, model.StatusCancelled)
 
 	err := query.Order("created_at DESC").Find(&tasks).Error
 	return tasks, err
@@ -74,11 +89,12 @@ func (r *TaskRepository) GetActiveCycleTasks(userID uint) ([]model.Task, error) 
 
 func (r *TaskRepository) GetActiveRegularTasks(userID uint, date time.Time) ([]model.Task, error) {
 	var tasks []model.Task
-	query := r.db.Preload("Tags").Where("user_id = ? AND is_cycle_task = ? AND status != ? AND (due_date IS NULL OR due_date >= ?)",
+	// 获取所有未完成的非周期任务（包括已过期的），排除已作废的任务
+	query := r.db.Preload("Tags").Where("user_id = ? AND is_cycle_task = ? AND status != ? AND status != ?",
 		userID,
 		false,
 		model.StatusDone,
-		date)
+		model.StatusCancelled)
 
 	err := query.Order("created_at DESC").Find(&tasks).Error
 	return tasks, err

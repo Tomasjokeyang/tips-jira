@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Button, Table, Tag, Space, message, Modal, Form, Input, Select, Radio, Descriptions, Progress } from 'antd'
 import { useTaskStore } from '../store/taskStore'
 import { Task } from '../types/task'
+import { taskApi } from '../api/task'
 
 const TaskList = () => {
   const { tasks, loading, fetchTasks, addTask, deleteTask, updateTask } = useTaskStore()
@@ -13,6 +14,10 @@ const TaskList = () => {
 
   useEffect(() => {
     fetchTasks()
+    // 页面加载时自动更新过期任务
+    taskApi.updateExpiredTasks().catch(err => {
+      console.error('更新过期任务失败:', err)
+    })
   }, [])
 
   const handleAdd = async () => {
@@ -69,6 +74,16 @@ const TaskList = () => {
     }
   }
 
+  const handleCancelTask = async (id: number) => {
+    try {
+      await taskApi.updateTaskStatus(id, 'cancelled')
+      message.success('已作废')
+      fetchTasks()
+    } catch (error) {
+      message.error('作废失败')
+    }
+  }
+
   const handleViewDetail = (task: Task) => {
     setSelectedTask(task)
     setDetailModalVisible(true)
@@ -107,17 +122,39 @@ const TaskList = () => {
       }
     },
     { title: '状态', dataIndex: 'status', key: 'status',
-      render: (status: string) => {
+      render: (status: string, record: Task) => {
         const colorMap: Record<string, string> = {
           todo: 'default',
           in_progress: 'processing',
           done: 'success',
+          cancelled: 'default',
         }
-        const labelMap: Record<string, string> = {
+        let labelMap: Record<string, string> = {
           todo: '待办',
           in_progress: '进行中',
           done: '完成',
+          cancelled: '已作废',
         }
+
+        // 检查任务是否过期
+        const now = new Date()
+        const isExpired = record.due_date ? new Date(record.due_date) < now : false
+
+        // 如果是 todo 状态,根据是否过期和 has_started 来区分
+        if (status === 'todo') {
+          if (isExpired) {
+            // 已过期
+            if (record.has_started) {
+              labelMap['todo'] = '未完成'  // 曾经开始过但现在未完成
+            } else {
+              labelMap['todo'] = '未开始'  // 从未开始
+            }
+          } else {
+            // 未过期且没有开始,显示为"待办"
+            labelMap['todo'] = '待办'
+          }
+        }
+
         return <Tag color={colorMap[status]}>{labelMap[status]}</Tag>
       }
     },
@@ -174,6 +211,9 @@ const TaskList = () => {
       render: (_: any, record: Task) => (
         <Space>
           <Button type="default" onClick={() => handleViewDetail(record)}>详情</Button>
+          {record.status !== 'cancelled' && record.status !== 'done' && (
+            <Button danger onClick={() => handleCancelTask(record.id!)}>作废</Button>
+          )}
           <Button danger onClick={() => handleDelete(record.id!)}>删除</Button>
         </Space>
       )
@@ -275,10 +315,30 @@ const TaskList = () => {
             <Descriptions.Item label="状态">
               <Tag color={
                 selectedTask.status === 'todo' ? 'default' :
-                selectedTask.status === 'in_progress' ? 'processing' : 'success'
+                selectedTask.status === 'in_progress' ? 'processing' :
+                selectedTask.status === 'done' ? 'success' : 'default'
               }>
-                {selectedTask.status === 'todo' ? '待办' :
-                 selectedTask.status === 'in_progress' ? '进行中' : '完成'}
+                {(() => {
+                  let statusText = ''
+                  if (selectedTask.status === 'todo') {
+                    // 检查是否过期
+                    const now = new Date()
+                    const isExpired = selectedTask.due_date ? new Date(selectedTask.due_date) < now : false
+
+                    if (isExpired) {
+                      statusText = selectedTask.has_started ? '未完成' : '未开始'
+                    } else {
+                      statusText = '待办'
+                    }
+                  } else if (selectedTask.status === 'in_progress') {
+                    statusText = '进行中'
+                  } else if (selectedTask.status === 'done') {
+                    statusText = '完成'
+                  } else {
+                    statusText = '已作废'
+                  }
+                  return statusText
+                })()}
               </Tag>
             </Descriptions.Item>
             <Descriptions.Item label="优先级">
