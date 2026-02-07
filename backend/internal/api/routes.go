@@ -7,19 +7,24 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService *service.TagService, userService *service.UserService, dayTaskService *service.DayTaskService, statisticsService *service.StatisticsService) {
+func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService *service.TagService, userService *service.UserService, dayTaskService *service.DayTaskService, statisticsService *service.StatisticsService, emailService *service.EmailService) {
 	// 初始化 handlers
 	userHandler := NewUserHandler(userService)
 	taskHandler := NewTaskHandler(taskService)
+	taskHandler.SetDayTaskService(dayTaskService)
 	tagHandler := NewTagHandler(tagService)
 	dayTaskHandler := NewDayTaskHandler(dayTaskService)
 	homeHandler := NewHomeHandler(dayTaskService, taskService)
 	statisticsHandler := NewStatisticsHandler(statisticsService)
+	emailHandler := NewEmailHandler(emailService, userService)
 
 	// 公开路由（无需认证）
 	api := r.Group("/api/v1")
 	api.POST("/auth/register", userHandler.Register)
 	api.POST("/auth/login", userHandler.Login)
+	api.POST("/auth/send-code", emailHandler.SendVerificationCode)
+	api.POST("/auth/register-with-code", emailHandler.RegisterWithEmailCode)
+	api.POST("/auth/login-with-code", emailHandler.LoginWithEmailCode)
 
 	// 需要认证的路由
 	authenticated := r.Group("/api/v1")
@@ -35,6 +40,7 @@ func RegisterRoutes(r *gin.Engine, taskService *service.TaskService, tagService 
 		authenticated.POST("/tasks", taskHandler.Create)
 		authenticated.GET("/tasks", taskHandler.List)
 		authenticated.GET("/tasks/:id", taskHandler.Get)
+		authenticated.GET("/tasks/:id/children", taskHandler.GetChildTasks)
 		authenticated.PUT("/tasks/:id", taskHandler.Update)
 		authenticated.DELETE("/tasks/:id", taskHandler.Delete)
 		authenticated.PATCH("/tasks/:id/status", taskHandler.UpdateStatus)

@@ -49,17 +49,17 @@ export const statisticsApi = {
   },
 
   // 获取概览统计
-  getOverviewStats: (params?: { task_type?: string }) => {
+  getOverviewStats: (params?: { start_date?: string; end_date?: string; task_type?: string }) => {
     return apiClient.get<OverviewStats>('/statistics/overview', { params })
   },
 
   // 获取类别统计
-  getCategoryStats: (params?: { task_type?: string }) => {
+  getCategoryStats: (params?: { start_date?: string; end_date?: string; task_type?: string }) => {
     return apiClient.get<CategoryStats[]>('/statistics/category', { params })
   },
 
   // 获取优先级统计
-  getPriorityStats: (params?: { task_type?: string }) => {
+  getPriorityStats: (params?: { start_date?: string; end_date?: string; task_type?: string }) => {
     return apiClient.get<PriorityStats[]>('/statistics/priority', { params })
   },
 }

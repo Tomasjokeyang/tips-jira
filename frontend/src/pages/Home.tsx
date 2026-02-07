@@ -10,6 +10,7 @@ dayjs.locale('zh-cn')
 export default function Home() {
   const [homeData, setHomeData] = useState<HomeResponse | null>(null)
   const [loading, setLoading] = useState(true)
+  const [completingTaskId, setCompletingTaskId] = useState<number | null>(null)
 
   const loadHomeData = async () => {
     try {
@@ -40,13 +41,21 @@ export default function Home() {
   }
 
   const handleCompleteTask = async (taskId: number) => {
+    // 防止重复提交
+    if (completingTaskId === taskId) {
+      return
+    }
+
     try {
+      setCompletingTaskId(taskId)
       await dayTaskApi.completeDayTask(taskId)
       message.success('已完成')
-      loadHomeData()
+      await loadHomeData()
     } catch (error) {
       console.error('完成任务失败:', error)
       message.error('完成失败')
+    } finally {
+      setCompletingTaskId(null)
     }
   }
 
@@ -168,7 +177,12 @@ export default function Home() {
           )}
           {record.status === 'in_progress' && (
             <>
-              <Button type="primary" size="small" onClick={() => handleCompleteTask(record.id)}>
+              <Button
+                type="primary"
+                size="small"
+                onClick={() => handleCompleteTask(record.id)}
+                loading={completingTaskId === record.id}
+              >
                 完成
               </Button>
               <Button size="small" onClick={() => handleAbandonTask(record.id)}>

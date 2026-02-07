@@ -86,7 +86,20 @@ func (h *StatisticsHandler) GetOverviewStats(c *gin.Context) {
 
 	taskType := c.DefaultQuery("task_type", "parent")
 
-	stats, err := h.service.GetOverviewStats(userID.(uint), taskType)
+	startDateStr := c.Query("start_date")
+	endDateStr := c.Query("end_date")
+
+	startDate, err := time.Parse("2006-01-02", startDateStr)
+	if err != nil {
+		startDate = time.Now().AddDate(0, -1, 0) // 默认一个月前
+	}
+
+	endDate, err := time.Parse("2006-01-02", endDateStr)
+	if err != nil {
+		endDate = time.Now() // 默认今天
+	}
+
+	stats, err := h.service.GetOverviewStats(userID.(uint), startDate, endDate, taskType)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -105,7 +118,20 @@ func (h *StatisticsHandler) GetCategoryStats(c *gin.Context) {
 
 	taskType := c.DefaultQuery("task_type", "parent")
 
-	stats, err := h.service.GetCategoryStats(userID.(uint), taskType)
+	startDateStr := c.Query("start_date")
+	endDateStr := c.Query("end_date")
+
+	startDate, err := time.Parse("2006-01-02", startDateStr)
+	if err != nil {
+		startDate = time.Now().AddDate(0, -1, 0) // 默认一个月前
+	}
+
+	endDate, err := time.Parse("2006-01-02", endDateStr)
+	if err != nil {
+		endDate = time.Now() // 默认今天
+	}
+
+	stats, err := h.service.GetCategoryStats(userID.(uint), startDate, endDate, taskType)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -124,7 +150,20 @@ func (h *StatisticsHandler) GetPriorityStats(c *gin.Context) {
 
 	taskType := c.DefaultQuery("task_type", "parent")
 
-	stats, err := h.service.GetPriorityStats(userID.(uint), taskType)
+	startDateStr := c.Query("start_date")
+	endDateStr := c.Query("end_date")
+
+	startDate, err := time.Parse("2006-01-02", startDateStr)
+	if err != nil {
+		startDate = time.Now().AddDate(0, -1, 0) // 默认一个月前
+	}
+
+	endDate, err := time.Parse("2006-01-02", endDateStr)
+	if err != nil {
+		endDate = time.Now() // 默认今天
+	}
+
+	stats, err := h.service.GetPriorityStats(userID.(uint), startDate, endDate, taskType)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return

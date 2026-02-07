@@ -38,15 +38,33 @@ func (r *DayTaskRepository) FindByID(id uint) (*model.DayTask, error) {
 // FindByDateAndUser 根据日期和用户查找每日任务
 func (r *DayTaskRepository) FindByDateAndUser(date time.Time, userID uint) ([]model.DayTask, error) {
 	var dayTasks []model.DayTask
-	err := r.db.Preload("ParentTask").Where("date = ? AND user_id = ?", date.Format("2006-01-02"), userID).Find(&dayTasks).Error
+	err := r.db.Preload("ParentTask").
+		Joins("LEFT JOIN tasks ON day_tasks.parent_task_id = tasks.id").
+		Where("day_tasks.date = ? AND day_tasks.user_id = ? AND (tasks.id IS NULL OR tasks.deleted_at IS NULL)", date.Format("2006-01-02"), userID).
+		Find(&dayTasks).Error
 	return dayTasks, err
 }
 
 // FindByDateRange 根据日期范围查找每日任务
 func (r *DayTaskRepository) FindByDateRange(startDate, endDate time.Time, userID uint) ([]model.DayTask, error) {
 	var dayTasks []model.DayTask
-	err := r.db.Preload("ParentTask").Where("date BETWEEN ? AND ? AND user_id = ?", 
-		startDate.Format("2006-01-02"), endDate.Format("2006-01-02"), userID).Find(&dayTasks).Error
+	err := r.db.Preload("ParentTask").
+		Joins("LEFT JOIN tasks ON day_tasks.parent_task_id = tasks.id").
+		Where("day_tasks.date BETWEEN ? AND ? AND day_tasks.user_id = ? AND (tasks.id IS NULL OR tasks.deleted_at IS NULL)",
+			startDate.Format("2006-01-02"), endDate.Format("2006-01-02"), userID).
+		Find(&dayTasks).Error
+	return dayTasks, err
+}
+
+// FindByParentTaskID 根据父任务ID查找所有子任务
+func (r *DayTaskRepository) FindByParentTaskID(parentTaskID, userID uint) ([]model.DayTask, error) {
+	var dayTasks []model.DayTask
+	err := r.db.Preload("ParentTask").
+		Joins("LEFT JOIN tasks ON day_tasks.parent_task_id = tasks.id").
+		Where("day_tasks.parent_task_id = ? AND day_tasks.user_id = ? AND (tasks.id IS NULL OR tasks.deleted_at IS NULL)",
+			parentTaskID, userID).
+		Order("day_tasks.date ASC").
+		Find(&dayTasks).Error
 	return dayTasks, err
 }
 
@@ -64,10 +82,14 @@ func (r *DayTaskRepository) Delete(id uint) error {
 func (r *DayTaskRepository) GetTodayTasks(userID uint) ([]model.DayTask, error) {
 	today := time.Now()
 	todayStr := today.Format("2006-01-02")
-	var dayTasks []model.DayTask
+	todayWeekStart := getWeekStart(&today)
 
-	// 获取今天的每日任务（包括所有状态）
-	err := r.db.Preload("ParentTask").Where("date = ? AND user_id = ?", todayStr, userID).Find(&dayTasks).Error
+	// 获取今天的每日任务（包括所有状态），并且父任务未删除
+	var todayTasks []model.DayTask
+	err := r.db.Preload("ParentTask").
+		Joins("LEFT JOIN tasks ON day_tasks.parent_task_id = tasks.id").
+		Where("day_tasks.date = ? AND day_tasks.user_id = ? AND (tasks.id IS NULL OR tasks.deleted_at IS NULL)", todayStr, userID).
+		Find(&todayTasks).Error
 	if err != nil {
 		return nil, err
 	}
@@ -75,20 +97,25 @@ func (r *DayTaskRepository) GetTodayTasks(userID uint) ([]model.DayTask, error) 
 	// 获取所有周期任务的子任务
 	var cycleTasks []model.DayTask
 	err = r.db.Preload("ParentTask").
-		Where("user_id = ? AND EXISTS (SELECT 1 FROM tasks WHERE tasks.id = day_tasks.parent_task_id AND tasks.is_cycle_task = 1)", userID).
+		Joins("LEFT JOIN tasks ON day_tasks.parent_task_id = tasks.id").
+		Where("day_tasks.user_id = ? AND tasks.is_cycle_task = 1 AND (tasks.deleted_at IS NULL)", userID).
 		Find(&cycleTasks).Error
 	if err != nil {
 		return nil, err
 	}
 
-	// 合并任务
-	allTasks := make([]model.DayTask, 0, len(dayTasks)+len(cycleTasks))
-	allTasks = append(allTasks, dayTasks...)
+	// 合并任务，去重（今天任务优先）
+	taskMap := make(map[uint]model.DayTask)
 
-	// 对于周期任务，检查是否与今天在同一周期内（包括已完成的）
-	todayWeekStart := getWeekStart(&today)
+	// 先添加今天的任务
+	for _, dt := range todayTasks {
+		taskMap[dt.ID] = dt
+	}
+
+	// 添加周期任务（与今天在同一周期内的，且未放弃的）
 	for _, ct := range cycleTasks {
-		if !ct.ParentTask.IsCycleTask {
+		// 跳过已放弃的任务
+		if ct.Status == model.StatusAbandoned {
 			continue
 		}
 
@@ -98,47 +125,33 @@ func (r *DayTaskRepository) GetTodayTasks(userID uint) ([]model.DayTask, error) 
 		case "weekly":
 			// 周任务：检查是否在同一周
 			if taskWeekStart.Equal(todayWeekStart) {
-				allTasks = append(allTasks, ct)
+				taskMap[ct.ID] = ct
 			}
 		case "daily":
 			// 日任务：只显示今天的
 			if ct.Date.Format("2006-01-02") == todayStr {
-				allTasks = append(allTasks, ct)
+				taskMap[ct.ID] = ct
 			}
 		case "monthly":
 			// 月任务：检查是否在同一月
 			if ct.Date.Year() == today.Year() && ct.Date.Month() == today.Month() {
-				allTasks = append(allTasks, ct)
+				taskMap[ct.ID] = ct
 			}
 		case "yearly":
 			// 年任务：检查是否在同一年
 			if ct.Date.Year() == today.Year() {
-				allTasks = append(allTasks, ct)
+				taskMap[ct.ID] = ct
 			}
 		}
 	}
 
-	// 过滤：保留所有与今天相关的任务（包括已完成的，但不包括已放弃的）
-	filtered := make([]model.DayTask, 0, len(allTasks))
-	for _, dt := range allTasks {
-		// 跳过已放弃的任务
-		if dt.Status == model.StatusAbandoned {
-			continue
-		}
-
-		// 周期任务：已经在上面按周期筛选过了，直接加入
-		if dt.ParentTask.IsCycleTask {
-			filtered = append(filtered, dt)
-			continue
-		}
-
-		// 非周期任务：所有今天的任务都显示
-		if dt.Date.Format("2006-01-02") == todayStr {
-			filtered = append(filtered, dt)
-		}
+	// 转换为切片
+	result := make([]model.DayTask, 0, len(taskMap))
+	for _, dt := range taskMap {
+		result = append(result, dt)
 	}
 
-	return filtered, nil
+	return result, nil
 }
 
 // getWeekStart 获取参考日期所在周的周一
@@ -159,7 +172,7 @@ func (r *DayTaskRepository) CheckIfExists(date time.Time, parentTaskID, userID u
 // CompleteTask 完成每日任务
 func (r *DayTaskRepository) CompleteTask(id uint) error {
 	now := time.Now()
-	return r.db.Model(&model.DayTask{}).Where("id = ?", id).Updates(map[string]interface{}{
+	return r.db.Model(&model.DayTask{}).Where("id = ?", id).Updates(map[string]any{
 		"status":        model.StatusDone,
 		"completed_at":  &now,
 		"updated_at":    now,
@@ -293,20 +306,59 @@ func (r *DayTaskRepository) GetCycleTaskStats(parentTaskID uint, cycleType strin
 		Count(&success)
 	successCount = int(success)
 
-	// 如果有截止日期，计算应该已经过期的子任务
-	if dueDate != nil {
-		now := time.Now()
-		refTime := r.getTaskCreatedTime(parentTaskID)
-		if refTime != nil {
-			expectedCount := r.calculateExpectedCount(*refTime, now, cycleType, cycleTotal, *dueDate)
-			// 失败数 = 应完成数 - 实际完成数
-			failedCount = expectedCount - successCount
-			if failedCount < 0 {
-				failedCount = 0
+	// 统计已完全过去的周期中未完成的子任务（即失败的任务）
+	now := time.Now()
+	var failed int64
+
+	// 根据周期类型确定如何判断"周期已结束"
+	switch cycleType {
+	case "daily":
+		// 日任务：所有在今天的任务才算失败
+		r.db.Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND date < ? AND status != ? AND status != ? AND status != ?",
+				parentTaskID, now.Format("2006-01-02"), model.StatusDone, model.StatusAbandoned, model.StatusCancelled).
+			Count(&failed)
+	case "weekly":
+		// 周任务：所有在上一周或更早的未完成任务都算失败
+		// 通过比较周的起始日期来判断，而不是直接比较任务日期
+		currentWeekStart := getWeekStart(&now)
+		lastWeekStart := currentWeekStart.AddDate(0, 0, -7)
+		// 获取所有未完成任务的日期，然后计算它们所属的周
+		var dayTasks []model.DayTask
+		r.db.Where("parent_task_id = ? AND status != ? AND status != ? AND status != ?",
+			parentTaskID, model.StatusDone, model.StatusAbandoned, model.StatusCancelled).
+			Find(&dayTasks)
+		failedCount := 0
+		for _, dt := range dayTasks {
+			taskWeekStart := getWeekStart(&dt.Date)
+			if taskWeekStart.Before(lastWeekStart) || taskWeekStart.Equal(lastWeekStart) {
+				failedCount++
 			}
 		}
+		failed = int64(failedCount)
+	case "monthly":
+		// 月任务：所有在本月之前的未完成任务都算失败
+		currentMonthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+		r.db.Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND date < ? AND status != ? AND status != ? AND status != ?",
+				parentTaskID, currentMonthStart.Format("2006-01-02"), model.StatusDone, model.StatusAbandoned, model.StatusCancelled).
+			Count(&failed)
+	case "yearly":
+		// 年任务：所有在本年之前的未完成任务都算失败
+		currentYearStart := time.Date(now.Year(), 1, 1, 0, 0, 0, 0, now.Location())
+		r.db.Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND date < ? AND status != ? AND status != ? AND status != ?",
+				parentTaskID, currentYearStart.Format("2006-01-02"), model.StatusDone, model.StatusAbandoned, model.StatusCancelled).
+			Count(&failed)
+	default:
+		// 默认按天计算
+		r.db.Model(&model.DayTask{}).
+			Where("parent_task_id = ? AND date < ? AND status != ? AND status != ? AND status != ?",
+				parentTaskID, now.Format("2006-01-02"), model.StatusDone, model.StatusAbandoned, model.StatusCancelled).
+			Count(&failed)
 	}
 
+	failedCount = int(failed)
 	return
 }
 

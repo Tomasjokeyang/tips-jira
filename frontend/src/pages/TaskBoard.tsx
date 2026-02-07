@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Card, Empty, Button, Modal, Descriptions, Tag } from 'antd'
+import { Card, Empty, Button, Modal, Descriptions, Tag, Progress } from 'antd'
 import { useTaskStore } from '../store/taskStore'
 import { Task } from '../types/task'
 import { taskApi } from '../api/task'
@@ -175,8 +175,20 @@ const TaskBoard = () => {
             {selectedTask.is_cycle_task && (
               <Descriptions.Item label="进度">
                 <div>
-                  成功: {selectedTask.cycle_done || 0}
-                  <span style={{ marginLeft: 16 }}>失败: {selectedTask.cycle_failed || 0}</span>
+                  <div>
+                    <Progress
+                      percent={(selectedTask.cycle_total || 0) > 0 ? Math.round((((selectedTask.cycle_done || 0) + (selectedTask.cycle_failed || 0)) / (selectedTask.cycle_total || 0)) * 100) : 0}
+                      format={() => `${(selectedTask.cycle_done || 0) + (selectedTask.cycle_failed || 0)}/${selectedTask.cycle_total || '∞'}`}
+                      size="small"
+                      status={selectedTask.status === 'done' ? 'success' : 'active'}
+                    />
+                  </div>
+                  <div style={{ fontSize: '14px', marginTop: '8px' }}>
+                    <span style={{ color: '#52c41a', fontWeight: 'bold' }}>成功: {selectedTask.cycle_done || 0}</span>
+                    {(selectedTask.cycle_failed || 0) > 0 && (
+                      <span style={{ color: '#ff4d4f', fontWeight: 'bold', marginLeft: '16px' }}>失败: {selectedTask.cycle_failed || 0}</span>
+                    )}
+                  </div>
                 </div>
               </Descriptions.Item>
             )}

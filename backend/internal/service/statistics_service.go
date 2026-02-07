@@ -72,12 +72,14 @@ func (s *StatisticsService) GetDailyStats(userID uint, startDate, endDate time.T
 		tableName = "day_tasks"
 		// 子任务：todo 状态且 date < 今天
 		failedCondition = `status = 'todo' AND date < CURDATE()`
+		// 对于子任务，使用日期字段
 		dateField = "date"
 	} else {
 		tableName = "tasks"
 		// 父任务：todo 状态且 has_started = true 且过期
 		failedCondition = `status = 'todo' AND has_started = 1 AND due_date < NOW()`
-		dateField = "COALESCE(started_at, created_at)"
+		// 对于父任务，使用完成时间(如果有)，否则用截止日期，否则用创建时间
+		dateField = "COALESCE(completed_at, due_date, COALESCE(started_at, created_at))"
 	}
 
 	// 按天统计
@@ -148,7 +150,8 @@ func (s *StatisticsService) GetMonthlyStats(userID uint, year int, taskType stri
 		tableName = "tasks"
 		// 父任务：todo 状态且 has_started = true 且过期
 		failedCondition = `status = 'todo' AND has_started = 1 AND due_date < NOW()`
-		dateField = "COALESCE(started_at, created_at)"
+		// 对于父任务，使用完成时间(如果有)，否则用截止日期，否则用创建时间
+		dateField = "COALESCE(completed_at, due_date, COALESCE(started_at, created_at))"
 	}
 
 	query := `
@@ -200,76 +203,86 @@ func (s *StatisticsService) GetMonthlyStats(userID uint, year int, taskType stri
 }
 
 // GetOverviewStats 获取概览统计
-func (s *StatisticsService) GetOverviewStats(userID uint, taskType string) (OverviewStats, error) {
+func (s *StatisticsService) GetOverviewStats(userID uint, startDate, endDate time.Time, taskType string) (OverviewStats, error) {
 	var stats OverviewStats
 
 	var tableName string
+	var dateField string
 	if taskType == "child" {
 		tableName = "day_tasks"
+		dateField = "date"
 	} else {
 		tableName = "tasks"
+		// 对于父任务，使用完成时间(如果有)，否则用截止日期，否则用创建时间
+		dateField = "COALESCE(completed_at, due_date, COALESCE(started_at, created_at))"
 	}
+
+	// 构建WHERE条件
+	baseCondition := "WHERE user_id = ? AND DATE(" + dateField + ") BETWEEN ? AND ?"
 
 	// 根据任务类型选择合适的模型
 	if taskType == "child" {
 		// 总任务数
 		var totalTasks int64
-		s.taskRepo.GetDB().Table(tableName).Where("user_id = ?", userID).Count(&totalTasks)
+		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND DATE(date) BETWEEN ? AND ?", userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&totalTasks)
 		stats.TotalTasks = int(totalTasks)
 
 		// 已完成任务数
 		var completedTasks int64
-		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND status = ?", userID, model.StatusDone).Count(&completedTasks)
+		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND status = ? AND DATE(date) BETWEEN ? AND ?", userID, model.StatusDone, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&completedTasks)
 		stats.CompletedTasks = int(completedTasks)
 
 		// 进行中任务数
 		var inProgressTasks int64
-		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND status = ?", userID, model.StatusInProgress).Count(&inProgressTasks)
+		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND status = ? AND DATE(date) BETWEEN ? AND ?", userID, model.StatusInProgress, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&inProgressTasks)
 		stats.InProgressTasks = int(inProgressTasks)
 
 		// 失败任务数 (todo 且 date < 今天)
 		var failedTasks int64
-		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND status = ? AND date < CURDATE()", userID, model.StatusTodo).Count(&failedTasks)
+		s.taskRepo.GetDB().Raw(`
+			SELECT COUNT(*) FROM `+tableName+`
+			`+baseCondition+` AND status = ? AND date < CURDATE()
+		`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02"), model.StatusTodo).Scan(&failedTasks)
 		stats.FailedTasks = int(failedTasks)
 
 		// 作废任务数
 		var cancelledTasks int64
-		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND status = ?", userID, model.StatusCancelled).Count(&cancelledTasks)
+		s.taskRepo.GetDB().Table(tableName).Where("user_id = ? AND status = ? AND DATE(date) BETWEEN ? AND ?", userID, model.StatusCancelled, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&cancelledTasks)
 		stats.CancelledTasks = int(cancelledTasks)
 	} else {
 		// 总任务数
 		var totalTasks int64
-		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ?", userID).Count(&totalTasks)
+		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ? AND DATE(COALESCE(completed_at, due_date, COALESCE(started_at, created_at))) BETWEEN ? AND ?", userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&totalTasks)
 		stats.TotalTasks = int(totalTasks)
 
 		// 已完成任务数
 		var completedTasks int64
-		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ? AND status = ?", userID, model.StatusDone).Count(&completedTasks)
+		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ? AND status = ? AND DATE(COALESCE(completed_at, due_date, COALESCE(started_at, created_at))) BETWEEN ? AND ?", userID, model.StatusDone, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&completedTasks)
 		stats.CompletedTasks = int(completedTasks)
 
 		// 进行中任务数
 		var inProgressTasks int64
-		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ? AND status = ?", userID, model.StatusInProgress).Count(&inProgressTasks)
+		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ? AND status = ? AND DATE(COALESCE(completed_at, due_date, COALESCE(started_at, created_at))) BETWEEN ? AND ?", userID, model.StatusInProgress, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&inProgressTasks)
 		stats.InProgressTasks = int(inProgressTasks)
 
 		// 失败任务数 (未开始 + 未完成)
 		var failedTasks int64
 		s.taskRepo.GetDB().Raw(`
 			SELECT COUNT(*) FROM `+tableName+`
-			WHERE user_id = ? AND status = ? AND has_started = 0 AND due_date < NOW()
-		`, userID, model.StatusTodo).Scan(&failedTasks)
+			`+baseCondition+` AND status = ? AND has_started = 0 AND due_date < NOW()
+		`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02"), model.StatusTodo).Scan(&failedTasks)
 		stats.FailedTasks = int(failedTasks)
 
 		var failedStarted int64
 		s.taskRepo.GetDB().Raw(`
 			SELECT COUNT(*) FROM `+tableName+`
-			WHERE user_id = ? AND status = ? AND has_started = 1 AND due_date < NOW()
-		`, userID, model.StatusTodo).Scan(&failedStarted)
+			`+baseCondition+` AND status = ? AND has_started = 1 AND due_date < NOW()
+		`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02"), model.StatusTodo).Scan(&failedStarted)
 		stats.FailedTasks += int(failedStarted)
 
 		// 作废任务数
 		var cancelledTasks int64
-		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ? AND status = ?", userID, model.StatusCancelled).Count(&cancelledTasks)
+		s.taskRepo.GetDB().Model(&model.Task{}).Where("user_id = ? AND status = ? AND DATE(COALESCE(completed_at, due_date, COALESCE(started_at, created_at))) BETWEEN ? AND ?", userID, model.StatusCancelled, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Count(&cancelledTasks)
 		stats.CancelledTasks = int(cancelledTasks)
 	}
 
@@ -282,7 +295,7 @@ func (s *StatisticsService) GetOverviewStats(userID uint, taskType string) (Over
 }
 
 // GetCategoryStats 获取类别统计
-func (s *StatisticsService) GetCategoryStats(userID uint, taskType string) ([]CategoryStats, error) {
+func (s *StatisticsService) GetCategoryStats(userID uint, startDate, endDate time.Time, taskType string) ([]CategoryStats, error) {
 	var stats []CategoryStats
 
 	if taskType == "child" {
@@ -293,10 +306,10 @@ func (s *StatisticsService) GetCategoryStats(userID uint, taskType string) ([]Ca
 				COUNT(*) as count
 			FROM day_tasks dt
 			INNER JOIN tasks t ON dt.parent_task_id = t.id
-			WHERE dt.user_id = ?
+			WHERE dt.user_id = ? AND DATE(dt.date) BETWEEN ? AND ?
 			GROUP BY t.category
 			ORDER BY count DESC
-		`, userID).Rows()
+		`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Rows()
 
 		if err != nil {
 			return nil, err
@@ -318,10 +331,10 @@ func (s *StatisticsService) GetCategoryStats(userID uint, taskType string) ([]Ca
 				COALESCE(category, 'work') as category,
 				COUNT(*) as count
 			FROM tasks
-			WHERE user_id = ?
+			WHERE user_id = ? AND DATE(COALESCE(completed_at, due_date, COALESCE(started_at, created_at))) BETWEEN ? AND ?
 			GROUP BY category
 			ORDER BY count DESC
-		`, userID).Rows()
+		`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Rows()
 
 		if err != nil {
 			return nil, err
@@ -342,7 +355,7 @@ func (s *StatisticsService) GetCategoryStats(userID uint, taskType string) ([]Ca
 }
 
 // GetPriorityStats 获取优先级统计
-func (s *StatisticsService) GetPriorityStats(userID uint, taskType string) ([]PriorityStats, error) {
+func (s *StatisticsService) GetPriorityStats(userID uint, startDate, endDate time.Time, taskType string) ([]PriorityStats, error) {
 	var stats []PriorityStats
 
 	if taskType == "child" {
@@ -353,10 +366,10 @@ func (s *StatisticsService) GetPriorityStats(userID uint, taskType string) ([]Pr
 				COUNT(*) as count
 			FROM day_tasks dt
 			INNER JOIN tasks t ON dt.parent_task_id = t.id
-			WHERE dt.user_id = ?
+			WHERE dt.user_id = ? AND DATE(dt.date) BETWEEN ? AND ?
 			GROUP BY t.priority
 			ORDER BY count DESC
-		`, userID).Rows()
+		`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Rows()
 
 		if err != nil {
 			return nil, err
@@ -378,10 +391,10 @@ func (s *StatisticsService) GetPriorityStats(userID uint, taskType string) ([]Pr
 				COALESCE(priority, 'medium') as priority,
 				COUNT(*) as count
 			FROM tasks
-			WHERE user_id = ?
+			WHERE user_id = ? AND DATE(COALESCE(completed_at, due_date, COALESCE(started_at, created_at))) BETWEEN ? AND ?
 			GROUP BY priority
 			ORDER BY count DESC
-		`, userID).Rows()
+		`, userID, startDate.Format("2006-01-02"), endDate.Format("2006-01-02")).Rows()
 
 		if err != nil {
 			return nil, err

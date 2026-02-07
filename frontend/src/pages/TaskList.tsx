@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Table, Tag, Space, message, Modal, Form, Input, Select, Radio, Descriptions, Progress } from 'antd'
+import { Button, Table, Tag, Space, message, Modal, Form, Input, Select, Radio, Descriptions, Progress, Spin } from 'antd'
 import { useTaskStore } from '../store/taskStore'
 import { Task } from '../types/task'
 import { taskApi } from '../api/task'
@@ -9,7 +9,10 @@ const TaskList = () => {
   const [modalVisible, setModalVisible] = useState(false)
   const [isCycleTask, setIsCycleTask] = useState(false)
   const [detailModalVisible, setDetailModalVisible] = useState(false)
+  const [childTasksModalVisible, setChildTasksModalVisible] = useState(false)
   const [selectedTask, setSelectedTask] = useState<Task | null>(null)
+  const [childTasks, setChildTasks] = useState<any[]>([])
+  const [loadingChildTasks, setLoadingChildTasks] = useState(false)
   const [form] = Form.useForm()
 
   useEffect(() => {
@@ -87,6 +90,30 @@ const TaskList = () => {
   const handleViewDetail = (task: Task) => {
     setSelectedTask(task)
     setDetailModalVisible(true)
+  }
+
+  const handleViewChildTasks = async (task: Task) => {
+    if (!task.is_cycle_task) return
+
+    setSelectedTask(task)
+    setLoadingChildTasks(true)
+    setChildTasksModalVisible(true)
+    try {
+      const res = await taskApi.getChildTasks(task.id!)
+      setChildTasks(res)
+    } catch (error) {
+      message.error('获取子任务失败')
+    } finally {
+      setLoadingChildTasks(false)
+    }
+  }
+
+  // 判断子任务是否已过期
+  const isChildTaskExpired = (dateStr: string) => {
+    if (!dateStr) return false
+    const childDate = new Date(dateStr)
+    const now = new Date()
+    return childDate < now
   }
 
   const columns = [
@@ -170,22 +197,29 @@ const TaskList = () => {
       width: 200,
       render: (_: any, record: Task) => {
         const isDone = record.status === 'done'
-        const doneCount = record.is_cycle_task ? record.cycle_done || 0 : (isDone ? 1 : 0)
+        // 判断任务是否已过期
+        const isExpired = record.due_date && new Date(record.due_date) < new Date()
+        const doneCount = record.is_cycle_task ? record.cycle_done || 0 : (isDone ? 1 : (isExpired ? 0 : 0))
         const failedCount = record.cycle_failed || 0
         const totalCount = record.is_cycle_task ? (record.cycle_total || 0) : 1
+        // 进度计算：成功+失败都算作进度，过期未完成的也算进度（但作为失败）
+        const completedCount = doneCount + failedCount + (record.is_cycle_task ? 0 : (isExpired && !isDone ? 1 : 0))
+        const progressPercent = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0
 
         return (
           <div>
             <Progress
-              percent={totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0}
+              percent={progressPercent}
               size="small"
-              format={(percent) => `${doneCount}/${totalCount || '∞'}`}
-              status={isDone ? 'success' : 'active'}
+              format={() => `${completedCount}/${totalCount || '∞'}`}
+              status={isDone ? 'success' : (isExpired ? 'exception' : 'active')}
             />
-            {record.is_cycle_task && failedCount > 0 && (
+            {record.is_cycle_task && (doneCount > 0 || failedCount > 0) && (
               <div style={{ fontSize: '12px', marginTop: '4px' }}>
                 <span style={{ color: '#52c41a' }}>成功: {doneCount}</span>
-                <span style={{ color: '#ff4d4f', marginLeft: '8px' }}>失败: {failedCount}</span>
+                {failedCount > 0 && (
+                  <span style={{ color: '#ff4d4f', marginLeft: '8px' }}>失败: {failedCount}</span>
+                )}
               </div>
             )}
           </div>
@@ -211,6 +245,9 @@ const TaskList = () => {
       render: (_: any, record: Task) => (
         <Space>
           <Button type="default" onClick={() => handleViewDetail(record)}>详情</Button>
+          {record.is_cycle_task && (
+            <Button type="primary" onClick={() => handleViewChildTasks(record)}>子任务</Button>
+          )}
           {record.status !== 'cancelled' && record.status !== 'done' && (
             <Button danger onClick={() => handleCancelTask(record.id!)}>作废</Button>
           )}
@@ -362,17 +399,19 @@ const TaskList = () => {
               <Descriptions.Item label="进度">
                 <div>
                   <Progress
-                    percent={(selectedTask.cycle_total || 0) > 0 ? Math.round(((selectedTask.cycle_done || 0) / (selectedTask.cycle_total || 0)) * 100) : 0}
-                    format={(percent) => `${selectedTask.cycle_done || 0}/${selectedTask.cycle_total || '∞'}`}
+                    percent={(selectedTask.cycle_total || 0) > 0 ? Math.round((((selectedTask.cycle_done || 0) + (selectedTask.cycle_failed || 0)) / (selectedTask.cycle_total || 0)) * 100) : 0}
+                    format={() => `${(selectedTask.cycle_done || 0) + (selectedTask.cycle_failed || 0)}/${selectedTask.cycle_total || '∞'}`}
                     size="small"
                     status={selectedTask.status === 'done' ? 'success' : 'active'}
                   />
-                  {(selectedTask.cycle_failed || 0) > 0 && (
+                  {(selectedTask.cycle_done || 0) > 0 || (selectedTask.cycle_failed || 0) > 0 ? (
                     <div style={{ fontSize: '14px', marginTop: '8px' }}>
                       <span style={{ color: '#52c41a', fontWeight: 'bold' }}>成功: {selectedTask.cycle_done || 0}</span>
-                      <span style={{ color: '#ff4d4f', fontWeight: 'bold', marginLeft: '16px' }}>失败: {selectedTask.cycle_failed || 0}</span>
+                      {(selectedTask.cycle_failed || 0) > 0 && (
+                        <span style={{ color: '#ff4d4f', fontWeight: 'bold', marginLeft: '16px' }}>失败: {selectedTask.cycle_failed || 0}</span>
+                      )}
                     </div>
-                  )}
+                  ) : null}
                 </div>
               </Descriptions.Item>
             )}
@@ -392,6 +431,77 @@ const TaskList = () => {
               {selectedTask.description || '-'}
             </Descriptions.Item>
           </Descriptions>
+        )}
+      </Modal>
+
+      {/* 子任务详情模态框 */}
+      <Modal
+        title={`子任务详情 - ${selectedTask?.title}`}
+        open={childTasksModalVisible}
+        onCancel={() => setChildTasksModalVisible(false)}
+        footer={[
+          <Button key="close" onClick={() => setChildTasksModalVisible(false)}>
+            关闭
+          </Button>
+        ]}
+        width={900}
+      >
+        {selectedTask && (
+          <div>
+            <p style={{ marginBottom: 16, color: '#666' }}>
+              周期类型：{selectedTask.cycle_time_type === 'daily' ? '每日' :
+                          selectedTask.cycle_time_type === 'weekly' ? '每周' :
+                          selectedTask.cycle_time_type === 'monthly' ? '每月' : selectedTask.cycle_time_type}
+            </p>
+            <Table
+              columns={[
+                {
+                  title: '日期',
+                  dataIndex: 'date',
+                  key: 'date',
+                  render: (date: string) => new Date(date).toLocaleDateString('zh-CN'),
+                },
+                {
+                  title: '开始时间',
+                  dataIndex: 'started_at',
+                  key: 'started_at',
+                  render: (started_at: string) => started_at ? new Date(started_at).toLocaleString('zh-CN') : '-',
+                },
+                {
+                  title: '完成时间',
+                  dataIndex: 'completed_at',
+                  key: 'completed_at',
+                  render: (completed_at: string) => completed_at ? new Date(completed_at).toLocaleString('zh-CN') : '-',
+                },
+                {
+                  title: '状态',
+                  dataIndex: 'status',
+                  key: 'status',
+                  render: (status: string, record: any) => {
+                    const isExpired = isChildTaskExpired(record.date)
+                    if (status === 'done') {
+                      return <Tag color="success">成功</Tag>
+                    } else if (isExpired) {
+                      return <Tag color="error">失败</Tag>
+                    } else {
+                      const colorMap: Record<string, string> = {
+                        todo: 'default',
+                        in_progress: 'processing',
+                      }
+                      return <Tag color={colorMap[status]}>
+                        {status === 'todo' ? '待办' : '进行中'}
+                      </Tag>
+                    }
+                  },
+                },
+              ]}
+              dataSource={childTasks}
+              rowKey="id"
+              loading={loadingChildTasks}
+              pagination={false}
+              style={{ marginTop: 16 }}
+            />
+          </div>
         )}
       </Modal>
     </div>

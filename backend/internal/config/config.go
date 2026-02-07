@@ -2,6 +2,7 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"github.com/joho/godotenv"
 )
 
@@ -13,6 +14,11 @@ type Config struct {
 	DBPassword string
 	DBName     string
 	JWTSecret  string
+	SMTPHost   string
+	SMTPPort    int
+	SMTPUser   string
+	SMTPPassword string
+	SMTPFrom    string
 }
 
 func Load() *Config {
@@ -27,12 +33,26 @@ func Load() *Config {
 		DBPassword: getEnv("DB_PASSWORD", "123456"),
 		DBName:     getEnv("DB_NAME", "tips_jira"),
 		JWTSecret:  getEnv("JWT_SECRET", "your-secret-key-change-in-production"),
+		SMTPHost:   getEnv("SMTP_HOST", "smtp.qq.com"),
+		SMTPPort:    getEnvInt("SMTP_PORT", 587),
+		SMTPUser:   getEnv("SMTP_USER", ""),
+		SMTPPassword: getEnv("SMTP_PASSWORD", ""),
+		SMTPFrom:    getEnv("SMTP_FROM", "tips-jira <noreply@tips-jira.com>"),
 	}
 }
 
 func getEnv(key, defaultValue string) string {
 	if value := os.Getenv(key); value != "" {
 		return value
+	}
+	return defaultValue
+}
+
+func getEnvInt(key string, defaultValue int) int {
+	if value := os.Getenv(key); value != "" {
+		if intVal, err := strconv.Atoi(value); err == nil {
+			return intVal
+		}
 	}
 	return defaultValue
 }

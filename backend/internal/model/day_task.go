@@ -12,6 +12,7 @@ type DayTask struct {
 	Date         time.Time      `gorm:"type:date;not null;index" json:"date"`
 	ParentTaskID uint           `gorm:"not null;index" json:"parent_task_id"`
 	Status       TaskStatus     `gorm:"type:varchar(20);default:todo" json:"status"`
+	StartedAt    *time.Time     `json:"started_at,omitempty"`
 	CompletedAt  *time.Time     `json:"completed_at,omitempty"`
 	UserID       uint           `gorm:"not null;index" json:"user_id"`
 	CreatedAt    time.Time      `json:"created_at"`

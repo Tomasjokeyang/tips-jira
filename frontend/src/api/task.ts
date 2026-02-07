@@ -26,4 +26,7 @@ export const taskApi = {
   getStats: () => {
     return apiClient.get<TaskStats>('/stats')
   },
+  getChildTasks: (id: number) => {
+    return apiClient.get(`/tasks/${id}/children`)
+  },
 }

@@ -55,3 +55,31 @@ type LoginResponse struct {
 	Token string `json:"token"`
 	User  User   `json:"user"`
 }
+
+// SendCodeRequest 发送验证码请求
+type SendCodeRequest struct {
+	Email string `json:"email" binding:"required,email"`
+	Type  string `json:"type" binding:"required,oneof=register login"`
+}
+
+// VerifyCodeRequest 验证码验证请求
+type VerifyCodeRequest struct {
+	Email string `json:"email" binding:"required,email"`
+	Code  string `json:"code" binding:"required"`
+	Type  string `json:"type" binding:"required,oneof=register login"`
+}
+
+// LoginWithEmailCodeRequest 邮箱验证码登录请求
+type LoginWithEmailCodeRequest struct {
+	Email string `json:"email" binding:"required,email"`
+	Code  string `json:"code" binding:"required"`
+}
+
+// RegisterWithEmailCodeRequest 邮箱验证码注册请求
+type RegisterWithEmailCodeRequest struct {
+	Username string `json:"username" binding:"required,min=3,max=20"`
+	Email    string `json:"email" binding:"required,email"`
+	Code     string `json:"code" binding:"required"`
+	Password string `json:"password" binding:"required,min=6"`
+	Nickname string `json:"nickname"`
+}

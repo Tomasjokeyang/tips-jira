@@ -61,6 +61,7 @@ func (s *DayTaskService) GetDayTasksByDate(userID uint, dateStr string) ([]model
 // GenerateTodayTasks 生成今日的每日任务
 func (s *DayTaskService) GenerateTodayTasks(userID uint) error {
 	today := time.Now()
+	todayDate := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, today.Location())
 
 	// 获取该用户的所有活跃周期任务
 	cycleTasks, err := s.taskRepo.GetActiveCycleTasks(userID)
@@ -77,11 +78,11 @@ func (s *DayTaskService) GenerateTodayTasks(userID uint) error {
 
 		// 从创建时间到今天遍历，生成缺失的周期任务
 		currentDate := time.Date(refTime.Year(), refTime.Month(), refTime.Day(), 0, 0, 0, 0, refTime.Location())
-		for currentDate.Before(today) || currentDate.Equal(today) {
+		for currentDate.Before(todayDate) || currentDate.Equal(todayDate) {
 			shouldGenerate := s.shouldGenerateTask(&task, currentDate)
 
 			if shouldGenerate {
-				// 检查是否已经存在
+				// 检查是否已经存在（确保不会重复生成）
 				exists, err := s.dayTaskRepo.CheckIfExists(currentDate, task.ID, userID)
 				if err == nil && !exists {
 					dayTask := &model.DayTask{
@@ -104,14 +105,12 @@ func (s *DayTaskService) GenerateTodayTasks(userID uint) error {
 				currentDate = currentDate.AddDate(0, 1, 0)
 			case "yearly":
 				currentDate = currentDate.AddDate(1, 0, 0)
-			default:
-				break
 			}
 		}
 	}
 
 	// 生成非周期任务
-	return s.GenerateDayTasksForRegular(userID, today)
+	return s.GenerateDayTasksForRegular(userID, todayDate)
 }
 
 // GenerateDayTasksForRegular 为非周期任务生成每日任务
@@ -352,7 +351,7 @@ func (s *DayTaskService) CompleteDayTask(userID uint, dayTaskID uint) error {
 		return err
 	}
 
-	// 如果是周期任务，检查是否所有子任务都完成了
+	// 如果是周期任务，检查是否所有子任务都完成了（包括成功和失败）
 	if parentTask.IsCycleTask {
 		return s.checkAndCompleteCycleTask(userID, parentTask)
 	}
@@ -374,8 +373,10 @@ func (s *DayTaskService) StartDayTask(userID uint, dayTaskID uint) error {
 		return gorm.ErrRecordNotFound
 	}
 
-	// 更新每日任务状态
+	// 更新每日任务状态和开始时间
+	now := time.Now()
 	dayTask.Status = model.StatusInProgress
+	dayTask.StartedAt = &now
 	if err := s.dayTaskRepo.Update(dayTask); err != nil {
 		return err
 	}
@@ -416,19 +417,53 @@ func (s *DayTaskService) AbandonDayTask(userID uint, dayTaskID uint) error {
 		return err
 	}
 
+	// 获取父任务
+	parentTask, err := s.taskRepo.FindByID(dayTask.ParentTaskID)
+	if err != nil {
+		return err
+	}
+
+	// 如果是周期任务，检查是否所有子任务都完成了（包括成功和失败）
+	if parentTask.IsCycleTask {
+		return s.checkAndCompleteCycleTask(userID, parentTask)
+	}
+
 	return nil
 }
 
 // checkAndCompleteCycleTask 检查并完成周期任务
-func (s *DayTaskService) checkAndCompleteCycleTask(userID uint, parentTask *model.Task) error {
-	// 增加周期任务完成次数
-	parentTask.CycleDone++
+func (s *DayTaskService) checkAndCompleteCycleTask(_ uint, parentTask *model.Task) error {
+	// 计算统计数据（包括成功和失败）
+	successCount, failedCount := s.dayTaskRepo.GetCycleTaskStats(
+		parentTask.ID,
+		parentTask.CycleTimeType,
+		parentTask.CycleTotal,
+		parentTask.DueDate,
+	)
+
+	// 更新父任务的统计数据
+	parentTask.CycleDone = successCount
+	parentTask.CycleFailed = failedCount
+
+	// 计算进度百分比（成功+失败都算作进度，显示给用户看实际完成了多少周期）
+	totalCompleted := successCount + failedCount
+	if parentTask.CycleTotal > 0 {
+		parentTask.CycleProgress = float64(totalCompleted) / float64(parentTask.CycleTotal) * 100
+	} else if parentTask.DueDate != nil {
+		// 无限次但有截止日期，计算实际总次数
+		actualTotal := s.calculateCycleTotalForTask(parentTask)
+		if actualTotal > 0 {
+			parentTask.CycleProgress = float64(totalCompleted) / float64(actualTotal) * 100
+		}
+	}
+
 	if err := s.taskRepo.Update(parentTask); err != nil {
 		return err
 	}
 
-	// 如果设置了总次数且已完成次数达到，则完成周期任务
-	if parentTask.CycleTotal > 0 && parentTask.CycleDone >= parentTask.CycleTotal {
+	// 只有当所有子任务都成功完成时，才将父任务标记为完成
+	// 失败的任务不计入完成条件
+	if parentTask.CycleTotal > 0 && successCount >= parentTask.CycleTotal {
 		return s.taskRepo.CompleteTask(parentTask.ID)
 	}
 
@@ -436,8 +471,8 @@ func (s *DayTaskService) checkAndCompleteCycleTask(userID uint, parentTask *mode
 }
 
 // GetTodayStats 获取今日统计
-func (s *DayTaskService) GetTodayStats(userID uint) (map[string]interface{}, error) {
-	stats := make(map[string]interface{})
+func (s *DayTaskService) GetTodayStats(userID uint) (map[string]any, error) {
+	stats := make(map[string]any)
 
 	today := time.Now()
 	dayTaskStats, err := s.dayTaskRepo.GetTodayTaskStats(userID, today)
@@ -456,4 +491,63 @@ func (s *DayTaskService) GetTodayStats(userID uint) (map[string]interface{}, err
 	}
 
 	return stats, nil
+}
+
+// GetChildTasksByParentID 根据父任务ID获取所有子任务
+func (s *DayTaskService) GetChildTasksByParentID(parentTaskID, userID uint) ([]model.DayTask, error) {
+	return s.dayTaskRepo.FindByParentTaskID(parentTaskID, userID)
+}
+
+// calculateCycleTotalForTask 计算周期任务的总次数
+func (s *DayTaskService) calculateCycleTotalForTask(task *model.Task) int {
+	if task.DueDate == nil || task.CycleTimeType == "" {
+		return 0
+	}
+
+	// 获取开始时间
+	refTime := task.StartedAt
+	if refTime == nil {
+		refTime = &task.CreatedAt
+	}
+
+	// 计算开始日期（只取日期部分）
+	startDate := time.Date(refTime.Year(), refTime.Month(), refTime.Day(), 0, 0, 0, 0, refTime.Location())
+	dueDate := time.Date(task.DueDate.Year(), task.DueDate.Month(), task.DueDate.Day(), 0, 0, 0, 0, task.DueDate.Location())
+
+	// 如果截止日期早于开始日期，返回0
+	if dueDate.Before(startDate) {
+		return 0
+	}
+
+	switch task.CycleTimeType {
+	case "daily":
+		// 日任务：天数差 + 1
+		days := int(dueDate.Sub(startDate).Hours()/24)
+		return days + 1
+	case "weekly":
+		// 周任务：周数差
+		days := int(dueDate.Sub(startDate).Hours() / 24)
+		weeks := days / 7
+		// 如果剩余天数大于0，说明还有额外的一周
+		if days%7 > 0 {
+			return weeks + 1
+		}
+		return weeks + 1 // 至少包含开始周
+	case "monthly":
+		// 月任务：月数差
+		years := dueDate.Year() - startDate.Year()
+		months := int(dueDate.Month()) - int(startDate.Month())
+		totalMonths := years*12 + months
+		// 如果dueDate的日大于等于startDate的日，或者跨月不足完整月，也算一个
+		if dueDate.Day() >= startDate.Day() {
+			return totalMonths + 1
+		}
+		return totalMonths + 1 // 至少包含开始月
+	case "yearly":
+		// 年任务：年数差
+		years := dueDate.Year() - startDate.Year()
+		return years + 1 // 至少包含开始年
+	default:
+		return 0
+	}
 }

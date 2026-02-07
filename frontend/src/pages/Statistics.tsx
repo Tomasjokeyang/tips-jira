@@ -48,7 +48,7 @@ const Statistics = () => {
         task_type: taskType
       })
       console.log('Daily stats response:', dailyRes)
-      setDailyStats(dailyRes)
+      setDailyStats(dailyRes || [])
 
       // 获取月度统计
       console.log('Fetching monthly stats...')
@@ -57,38 +57,44 @@ const Statistics = () => {
         task_type: taskType
       })
       console.log('Monthly stats response:', monthlyRes)
-      setMonthlyStats(monthlyRes)
+      setMonthlyStats(monthlyRes || [])
 
-      // 获取概览统计
+      // 获取概览统计 - 添加时间范围参数
       console.log('Fetching overview stats...')
       const overviewRes = await statisticsApi.getOverviewStats({
+        start_date: dateRange[0].format('YYYY-MM-DD'),
+        end_date: dateRange[1].format('YYYY-MM-DD'),
         task_type: taskType
       })
       console.log('Overview stats response:', overviewRes)
       setOverviewStats({
-        totalTasks: overviewRes.total_tasks,
-        completedTasks: overviewRes.completed_tasks,
-        inProgressTasks: overviewRes.in_progress_tasks,
-        failedTasks: overviewRes.failed_tasks,
-        cancelledTasks: overviewRes.cancelled_tasks,
-        completionRate: Math.round(overviewRes.completion_rate * 100) / 100
+        totalTasks: overviewRes.total_tasks || 0,
+        completedTasks: overviewRes.completed_tasks || 0,
+        inProgressTasks: overviewRes.in_progress_tasks || 0,
+        failedTasks: overviewRes.failed_tasks || 0,
+        cancelledTasks: overviewRes.cancelled_tasks || 0,
+        completionRate: overviewRes.completion_rate || 0
       })
 
-      // 获取类别统计
+      // 获取类别统计 - 添加时间范围参数
       console.log('Fetching category stats...')
       const categoryRes = await statisticsApi.getCategoryStats({
+        start_date: dateRange[0].format('YYYY-MM-DD'),
+        end_date: dateRange[1].format('YYYY-MM-DD'),
         task_type: taskType
       })
       console.log('Category stats response:', categoryRes)
-      setCategoryStats(categoryRes)
+      setCategoryStats(categoryRes || [])
 
-      // 获取优先级统计
+      // 获取优先级统计 - 添加时间范围参数
       console.log('Fetching priority stats...')
       const priorityRes = await statisticsApi.getPriorityStats({
+        start_date: dateRange[0].format('YYYY-MM-DD'),
+        end_date: dateRange[1].format('YYYY-MM-DD'),
         task_type: taskType
       })
       console.log('Priority stats response:', priorityRes)
-      setPriorityStats(priorityRes)
+      setPriorityStats(priorityRes || [])
     } catch (error) {
       console.error('获取统计数据失败:', error)
       message.error(`获取统计数据失败: ${error.message || '未知错误'}`)

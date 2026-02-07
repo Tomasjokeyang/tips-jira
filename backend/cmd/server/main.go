@@ -34,7 +34,7 @@ func main() {
 	}
 
 	// 自动迁移数据库
-	if err := db.AutoMigrate(&model.User{}, &model.Task{}, &model.Tag{}, &model.DayTask{}); err != nil {
+	if err := db.AutoMigrate(&model.User{}, &model.Task{}, &model.Tag{}, &model.DayTask{}, &model.VerificationCode{}); err != nil {
 		log.Fatalf("Failed to migrate database: %v", err)
 	}
 
@@ -43,10 +43,12 @@ func main() {
 	userRepo := repository.NewUserRepository(db)
 	taskRepo := repository.NewTaskRepository(db)
 	tagRepo := repository.NewTagRepository(db)
+	verificationCodeRepo := repository.NewVerificationCodeRepository(db)
 
 	// 初始化 Service
+	emailService := service.NewEmailService(verificationCodeRepo, cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUser, cfg.SMTPPassword, cfg.SMTPFrom)
 	dayTaskService := service.NewDayTaskService(dayTaskRepo, taskRepo)
-	userService := service.NewUserService(userRepo, cfg.JWTSecret)
+	userService := service.NewUserService(userRepo, emailService, cfg.JWTSecret)
 	taskService := service.NewTaskService(taskRepo)
 	tagService := service.NewTagService(tagRepo)
 	statisticsService := service.NewStatisticsService(taskRepo, dayTaskRepo)
@@ -70,7 +72,7 @@ func main() {
 	}))
 
 	// 注册路由
-	api.RegisterRoutes(r, taskService, tagService, userService, dayTaskService, statisticsService)
+	api.RegisterRoutes(r, taskService, tagService, userService, dayTaskService, statisticsService, emailService)
 
 	// 启动服务器
 	log.Printf("🚀 Server starting on %s", cfg.ServerAddr)

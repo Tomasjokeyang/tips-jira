@@ -10,11 +10,16 @@ import (
 )
 
 type TaskHandler struct {
-	service *service.TaskService
+	service        *service.TaskService
+	dayTaskService *service.DayTaskService
 }
 
 func NewTaskHandler(service *service.TaskService) *TaskHandler {
 	return &TaskHandler{service: service}
+}
+
+func (h *TaskHandler) SetDayTaskService(dayTaskService *service.DayTaskService) {
+	h.dayTaskService = dayTaskService
 }
 
 func (h *TaskHandler) Create(c *gin.Context) {
@@ -168,4 +173,27 @@ func (h *TaskHandler) UpdateExpiredTasks(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Expired tasks updated", "count": count})
+}
+
+func (h *TaskHandler) GetChildTasks(c *gin.Context) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 32)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid task ID"})
+		return
+	}
+
+	// 从上下文获取用户ID
+	userID, exists := c.Get("user_id")
+	if !exists {
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "未授权"})
+		return
+	}
+
+	dayTasks, err := h.dayTaskService.GetChildTasksByParentID(uint(id), userID.(uint))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, dayTasks)
 }

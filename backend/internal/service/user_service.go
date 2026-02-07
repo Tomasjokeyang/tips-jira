@@ -10,14 +10,16 @@ import (
 )
 
 type UserService struct {
-	repo      *repository.UserRepository
-	jwtSecret string
+	repo        *repository.UserRepository
+	emailService *EmailService
+	jwtSecret   string
 }
 
-func NewUserService(repo *repository.UserRepository, jwtSecret string) *UserService {
+func NewUserService(repo *repository.UserRepository, emailService *EmailService, jwtSecret string) *UserService {
 	return &UserService{
-		repo:      repo,
-		jwtSecret: jwtSecret,
+		repo:        repo,
+		emailService: emailService,
+		jwtSecret:   jwtSecret,
 	}
 }
 
@@ -114,4 +116,80 @@ func (s *UserService) ValidateToken(tokenString string) (uint, error) {
 // GetUserByID 根据ID获取用户
 func (s *UserService) GetUserByID(id uint) (*model.User, error) {
 	return s.repo.GetByID(id)
+}
+
+// RegisterWithEmailCode 邮箱验证码注册
+func (s *UserService) RegisterWithEmailCode(req model.RegisterWithEmailCodeRequest) (*model.User, error) {
+	// 验证验证码
+	verifyReq := model.VerifyCodeRequest{
+		Email: req.Email,
+		Code:  req.Code,
+		Type:  "register",
+	}
+	if err := s.emailService.VerifyCode(verifyReq); err != nil {
+		return nil, err
+	}
+
+	// 检查用户名是否存在
+	if _, err := s.repo.GetByUsername(req.Username); err == nil {
+		return nil, errors.New("用户名已存在")
+	}
+
+	// 检查邮箱是否存在
+	if _, err := s.repo.GetByEmail(req.Email); err == nil {
+		return nil, errors.New("邮箱已被注册")
+	}
+
+	// 创建用户
+	user := &model.User{
+		Username: req.Username,
+		Email:    req.Email,
+		Nickname: req.Nickname,
+	}
+
+	if user.Nickname == "" {
+		user.Nickname = req.Username
+	}
+
+	// 加密密码
+	if err := user.HashPassword(req.Password); err != nil {
+		return nil, err
+	}
+
+	// 保存到数据库
+	if err := s.repo.Create(user); err != nil {
+		return nil, err
+	}
+
+	return user, nil
+}
+
+// LoginWithEmailCode 邮箱验证码登录
+func (s *UserService) LoginWithEmailCode(req model.LoginWithEmailCodeRequest) (*model.LoginResponse, error) {
+	// 验证验证码
+	verifyReq := model.VerifyCodeRequest{
+		Email: req.Email,
+		Code:  req.Code,
+		Type:  "login",
+	}
+	if err := s.emailService.VerifyCode(verifyReq); err != nil {
+		return nil, err
+	}
+
+	// 查找用户
+	user, err := s.repo.GetByEmail(req.Email)
+	if err != nil {
+		return nil, errors.New("邮箱未注册")
+	}
+
+	// 生成 JWT Token
+	token, err := s.GenerateToken(user.ID)
+	if err != nil {
+		return nil, err
+	}
+
+	return &model.LoginResponse{
+		Token: token,
+		User:  *user,
+	}, nil
 }

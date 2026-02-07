@@ -15,10 +15,17 @@ func NewTaskService(repo *repository.TaskRepository) *TaskService {
 }
 
 func (s *TaskService) CreateTask(task *model.Task) error {
-	// 计算周期任务的总次数
+	// 计算周期任务的总次数（忽略前端传递的 cycle_total）
 	if task.IsCycleTask && task.DueDate != nil {
 		task.CycleTotal = s.calculateCycleTotal(task)
 		task.CycleDone = 0
+		task.CycleFailed = 0
+		task.CycleProgress = 0
+	} else {
+		// 非周期任务，清除周期相关字段
+		task.CycleTotal = 0
+		task.CycleDone = 0
+		task.CycleFailed = 0
 	}
 	return s.repo.Create(task)
 }
@@ -46,28 +53,70 @@ func (s *TaskService) calculateCycleTotal(task *model.Task) int {
 
 	switch task.CycleTimeType {
 	case "daily":
-		// 日任务：天数差
-		return int(dueDate.Sub(startDate).Hours()/24) + 1
+		// 日任务：天数差 + 1
+		days := int(dueDate.Sub(startDate).Hours()/24)
+		return days + 1
 	case "weekly":
 		// 周任务：周数差
 		days := int(dueDate.Sub(startDate).Hours() / 24)
-		return days/7 + 1
+		weeks := days / 7
+		// 如果剩余天数大于0，说明还有额外的一周
+		if days%7 > 0 {
+			return weeks + 1
+		}
+		return weeks + 1 // 至少包含开始周
 	case "monthly":
 		// 月任务：月数差
 		years := dueDate.Year() - startDate.Year()
 		months := int(dueDate.Month()) - int(startDate.Month())
 		totalMonths := years*12 + months
-		return totalMonths + 1
+		// 如果dueDate的日大于等于startDate的日，或者跨月不足完整月，也算一个
+		if dueDate.Day() >= startDate.Day() {
+			return totalMonths + 1
+		}
+		return totalMonths + 1 // 至少包含开始月
 	case "yearly":
 		// 年任务：年数差
-		return dueDate.Year() - startDate.Year() + 1
+		years := dueDate.Year() - startDate.Year()
+		return years + 1 // 至少包含开始年
 	default:
 		return 0
 	}
 }
 
 func (s *TaskService) GetTask(id uint) (*model.Task, error) {
-	return s.repo.FindByID(id)
+	task, err := s.repo.FindByID(id)
+	if err != nil {
+		return nil, err
+	}
+
+	// 为周期任务计算进度
+	if task.IsCycleTask {
+		dayTaskRepo := repository.NewDayTaskRepository(s.repo.GetDB())
+		successCount, failedCount := dayTaskRepo.GetCycleTaskStats(
+			task.ID,
+			task.CycleTimeType,
+			task.CycleTotal,
+		task.DueDate,
+	)
+	task.CycleDone = successCount
+	task.CycleFailed = failedCount
+
+	// 计算进度百分比（成功+失败都算作进度）
+	totalCompleted := successCount + failedCount
+	if task.CycleTotal > 0 {
+		// 有设定总次数
+		task.CycleProgress = float64(totalCompleted) / float64(task.CycleTotal) * 100
+	} else if task.DueDate != nil {
+		// 无限次但有截止日期，计算实际总次数
+		actualTotal := s.calculateCycleTotal(task)
+		if actualTotal > 0 {
+			task.CycleProgress = float64(totalCompleted) / float64(actualTotal) * 100
+		}
+	}
+	}
+
+	return task, nil
 }
 
 func (s *TaskService) GetTasks(category, status string, userID uint) ([]model.Task, error) {
@@ -76,7 +125,7 @@ func (s *TaskService) GetTasks(category, status string, userID uint) ([]model.Ta
 		return nil, err
 	}
 
-	// 为周期任务计算失败数
+	// 为周期任务计算失败数和进度
 	dayTaskRepo := repository.NewDayTaskRepository(s.repo.GetDB())
 	for i := range tasks {
 		if tasks[i].IsCycleTask {
@@ -88,6 +137,19 @@ func (s *TaskService) GetTasks(category, status string, userID uint) ([]model.Ta
 			)
 			tasks[i].CycleDone = successCount
 			tasks[i].CycleFailed = failedCount
+
+			// 计算进度百分比（成功+失败都算作进度）
+			totalCompleted := successCount + failedCount
+			if tasks[i].CycleTotal > 0 {
+				// 有设定总次数
+				tasks[i].CycleProgress = float64(totalCompleted) / float64(tasks[i].CycleTotal) * 100
+			} else if tasks[i].DueDate != nil {
+				// 无限次但有截止日期，计算实际总次数
+				actualTotal := s.calculateCycleTotal(&tasks[i])
+				if actualTotal > 0 {
+					tasks[i].CycleProgress = float64(totalCompleted) / float64(actualTotal) * 100
+				}
+			}
 		}
 	}
 
@@ -139,7 +201,7 @@ func (s *TaskService) DeleteTask(id uint) error {
 	return s.repo.Delete(id)
 }
 
-func (s *TaskService) GetStats(userID uint) (map[string]interface{}, error) {
+func (s *TaskService) GetStats(userID uint) (map[string]any, error) {
 	return s.repo.GetStats(userID)
 }
 
@@ -175,12 +237,13 @@ func (s *TaskService) UpdateExpiredTasks(userID uint) (int, error) {
 		dueDateNextDay := task.DueDate.AddDate(0, 0, 1)
 		if dueDateNextDay.Before(today) || dueDateNextDay.Equal(today) {
 			// 根据当前状态更新父任务
-			if task.Status == model.StatusInProgress {
+			switch task.Status {
+			case model.StatusInProgress:
 				// 进行中 -> 未完成
 				if err := s.repo.UpdateTaskStatus(task.ID, model.StatusTodo); err == nil {
 					count++
 				}
-			} else if task.Status == model.StatusTodo {
+			case model.StatusTodo:
 				// 未开始 -> 保持 todo 状态，但记录已处理
 				count++
 			}
